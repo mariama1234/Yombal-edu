@@ -697,7 +697,8 @@ class EleveInscriptionSerializer(serializers.Serializer):
     id_ecole = serializers.PrimaryKeyRelatedField(queryset=models.Ecole.objects.all())
     nom = serializers.CharField(max_length=100)
     prenom = serializers.CharField(max_length=100)
-    # Exigés : le matricule en reprend le genre et l'année de naissance.
+    # Exigés : la date contrôle l'âge admis dans le niveau ; le sexe tient la
+    # fiche complète dès l'inscription (ils n'entrent plus dans le matricule).
     date_naissance = serializers.DateField()
     lieu_naissance = serializers.CharField(max_length=100, required=False, allow_blank=True,
                                            allow_null=True)
@@ -802,11 +803,11 @@ class EleveInscriptionSerializer(serializers.Serializer):
 
     @transaction.atomic
     def create(self, validated_data):
-        matricule = matricules.composer(
-            validated_data["id_ecole"].code_ecole,
-            matricules.prochain_numero(validated_data["id_ecole"]),
-            validated_data["sexe"], validated_data["date_naissance"],
-        )
+        # MIC-2026-0003 : code de l'école, année de l'inscription, ordre d'arrivée.
+        ecole = validated_data["id_ecole"]
+        annee = matricules.annee_du_matricule(validated_data["id_annee_scolaire"])
+        matricule = matricules.composer(ecole.code_ecole, annee,
+                                        matricules.prochain_numero(ecole, annee))
 
         eleve = models.Eleve.objects.create(
             id_ecole=validated_data["id_ecole"],

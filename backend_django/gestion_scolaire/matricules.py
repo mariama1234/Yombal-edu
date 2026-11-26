@@ -1,58 +1,45 @@
 """
-Matricule des élèves : `CODE-NNNNN-G-AA`.
+Matricule des élèves : `CODE-AAAA-NNNN`, par exemple `MIC-2026-0003`.
 
 * `CODE` : le code de l'école (`Ecole.code_ecole`) ;
-* `NNNNN` : numéro chronologique sur cinq chiffres, propre à l'école et jamais
-  remis à zéro d'une année sur l'autre ;
-* `G` : 1 pour un garçon, 2 pour une fille, 0 tant que le sexe est inconnu ;
-* `AA` : deux derniers chiffres de l'année de naissance, 00 tant qu'elle est
-  inconnue.
+* `AAAA` : l'année de début de l'année scolaire d'inscription (2026 pour
+  2026-2027) ;
+* `NNNN` : l'ordre d'arrivée dans l'école cette année-là, sur quatre
+  chiffres, qui repart à 0001 chaque année.
 
-L'inscription exige le sexe et la date de naissance : les 0 ne viennent que
-des listes importées, qui n'ont souvent ni l'un ni l'autre. Compléter la fiche
-corrige la fin du matricule (voir `Eleve.save`) ; le numéro, lui, ne bouge pas.
+C'est le format d'origine de l'application, rétabli à la demande de l'école
+après un passage par `CODE-NNNNN-G-AA` (genre et année de naissance). Les
+élèves qui ont reçu un matricule dans ce format intermédiaire le gardent : il
+est imprimé sur leurs factures et leurs reçus. Il n'entre pas dans le décompte.
 
-Les élèves inscrits sous l'ancien format (`PREFIXE-ANNEE-0001`) le gardent :
-il est imprimé sur leurs factures et leurs reçus.
+Un matricule ne change jamais : ni à la réinscription, ni quand on complète
+la fiche de l'élève.
 """
 import re
 import unicodedata
 
-# La fin du matricule, quel que soit le code : un code d'école modifié après
-# coup ne doit ni faire repartir la numérotation à 1 ni bloquer la correction.
-_FORMAT = re.compile(r"^(?P<tete>.+-(?P<numero>\d{5}))-[012]-\d{2}$")
+# L'année et le numéro, quel que soit le code : un code d'école modifié après
+# coup ne doit pas faire repartir la numérotation de l'année à 1.
+_FORMAT = re.compile(r"^.+-(?P<annee>\d{4})-(?P<numero>\d{4,})$")
 
 CODE_LONGUEUR_MAX = 10
 _CODE_VALIDE = re.compile(rf"^[A-Z0-9]{{2,{CODE_LONGUEUR_MAX}}}$")
 
 
-def chiffre_sexe(sexe):
-    return {"M": "1", "F": "2"}.get(sexe or "", "0")
+def annee_du_matricule(annee_scolaire):
+    """« 2026-2027 » → 2026 ; à défaut d'un libellé chiffré, l'année de début."""
+    chiffres = re.sub(r"\D", "", annee_scolaire.libelle or "")[:4]
+    return int(chiffres) if len(chiffres) == 4 else annee_scolaire.date_debut.year
 
 
-def chiffres_annee(date_naissance):
-    return f"{date_naissance.year % 100:02d}" if date_naissance else "00"
+def composer(code, annee, numero):
+    return f"{code}-{annee}-{numero:04d}"
 
 
-def composer(code, numero, sexe, date_naissance):
-    return f"{code}-{numero:05d}-{chiffre_sexe(sexe)}-{chiffres_annee(date_naissance)}"
-
-
-def ajuster(matricule, sexe, date_naissance):
-    """
-    Le matricule avec une fin à jour du sexe et de la date de naissance.
-    Un matricule d'un autre format est rendu tel quel.
-    """
-    trouve = _FORMAT.match(matricule or "")
-    if not trouve:
-        return matricule
-    return f"{trouve['tete']}-{chiffre_sexe(sexe)}-{chiffres_annee(date_naissance)}"
-
-
-def dernier_numero(matricules):
-    """Le plus grand numéro chronologique parmi ces matricules (0 s'il n'y en a pas)."""
+def dernier_numero(matricules, annee):
+    """Le plus grand numéro de l'année parmi ces matricules (0 s'il n'y en a pas)."""
     numeros = (_FORMAT.match(m or "") for m in matricules)
-    return max((int(t["numero"]) for t in numeros if t), default=0)
+    return max((int(t["numero"]) for t in numeros if t and int(t["annee"]) == annee), default=0)
 
 
 def normaliser_code(valeur):
@@ -85,17 +72,20 @@ def code_depuis_nom(nom, pris):
     return candidat
 
 
-def prochain_numero(ecole):
+def prochain_numero(ecole, annee):
     """
-    Le numéro chronologique suivant de l'école.
+    L'ordre d'arrivée suivant dans l'école, pour l'année `annee` (ex. 2026).
+
+    Fondé sur le plus grand numéro déjà attribué et non sur un décompte : une
+    suppression au milieu de la liste ne provoque pas de collision.
 
     À appeler dans une transaction : la ligne de l'école est verrouillée pour
     que deux inscriptions simultanées ne tirent pas le même numéro. Verrouiller
-    les élèves ne suffisait pas : sans élève encore numéroté, il n'y a rien à
-    verrouiller.
+    les élèves ne suffisait pas : sans élève encore numéroté cette année, il
+    n'y a rien à verrouiller.
     """
     from . import models
 
     type(ecole).objects.select_for_update().filter(pk=ecole.pk).first()
-    return dernier_numero(models.Eleve.objects.filter(id_ecole=ecole)
-                          .values_list("matricule", flat=True)) + 1
+    return dernier_numero(models.Eleve.objects.filter(id_ecole=ecole, matricule__contains=f"-{annee}-")
+                          .values_list("matricule", flat=True), annee) + 1

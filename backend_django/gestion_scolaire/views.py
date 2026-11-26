@@ -1191,7 +1191,7 @@ class EleveViewSet(PerimetreMixin, CreationAccesMixin, CoherenceEcoleMixin, Corb
     @action(detail=False, methods=["get"], url_path="par-matricule")
     def par_matricule(self, request):
         """
-        Guichet : GET /api/eleves/par-matricule/?matricule=MIC-00001-2-13
+        Guichet : GET /api/eleves/par-matricule/?matricule=MIC-2026-0003
 
         La caissière saisit le matricule imprimé sur la facture ; l'écran
         affiche l'élève, sa classe et ce qu'il reste à payer.

@@ -478,24 +478,25 @@ def _capacite_defaut(ecole):
 
 class _Compteur:
     """
-    Distribue les matricules `CODE-00001-G-AA` sans trou ni collision.
+    Distribue les matricules `CODE-AAAA-NNNN` (MIC-2026-0003) sans trou ni
+    collision, dans l'ordre des listes.
 
     Le compteur démarre au-dessus du plus grand numéro déjà attribué dans
-    l'école : reprendre à 1 entrerait en conflit avec la contrainte d'unicité
-    `(id_ecole, matricule)` dès le deuxième import. Les listes n'ont pas de
-    date de naissance : l'année vaut 00 jusqu'à ce que la fiche soit complétée.
+    l'école pour cette année : reprendre à 1 entrerait en conflit avec la
+    contrainte d'unicité `(id_ecole, matricule)` dès le deuxième import.
     """
 
-    def __init__(self, ecole):
+    def __init__(self, ecole, annee):
         self.code = ecole.code_ecole
+        self.annee = matricules.annee_du_matricule(annee)
         self.pris = set(models.Eleve.objects.filter(id_ecole=ecole)
                         .values_list("matricule", flat=True))
-        self.dernier = matricules.dernier_numero(self.pris)
+        self.dernier = matricules.dernier_numero(self.pris, self.annee)
 
-    def suivant(self, sexe="", date_naissance=None):
+    def suivant(self):
         while True:
             self.dernier += 1
-            candidat = matricules.composer(self.code, self.dernier, sexe, date_naissance)
+            candidat = matricules.composer(self.code, self.annee, self.dernier)
             if candidat not in self.pris:
                 self.pris.add(candidat)
                 return candidat
@@ -523,7 +524,7 @@ def construire_plan(ecole, annee, lignes):
     perdait quatorze élèves réels. Deux fois le même nom dans la *même*
     classe reste un doublon : c'est le cas du fichier réimporté.
     """
-    compteur = _Compteur(ecole)
+    compteur = _Compteur(ecole, annee)
 
     # Élèves déjà en base, avec la ou les classes où ils sont inscrits cette
     # année — un élève sans inscription apparaît avec un ensemble vide.
@@ -591,8 +592,7 @@ def construire_plan(ecole, annee, lignes):
             entrees.append(entree)
             continue
 
-        naissance = date.fromisoformat(ligne.date_naissance) if ligne.date_naissance else None
-        matricule = compteur.reserver(ligne.matricule) or compteur.suivant(ligne.sexe, naissance)
+        matricule = compteur.reserver(ligne.matricule) or compteur.suivant()
         entree["matricule"] = matricule
         vus_dans_le_fichier[identite + (cle_classe,)] = ligne.source
 

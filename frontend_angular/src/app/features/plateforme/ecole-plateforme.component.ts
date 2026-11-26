@@ -330,7 +330,7 @@ export class EcolePlateformeComponent implements OnInit {
   /** Le premier matricule de l'école, pour montrer ce que le code y devient. */
   apercuMatricule(): string {
     const code = (this.form.controls.code_ecole.value ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-    return `${code || 'CODE'}-00001-1-15`;
+    return `${code || 'CODE'}-${new Date().getFullYear()}-0001`;
   }
 
   initiale(nom: string): string {

@@ -236,20 +236,6 @@ class Eleve(models.Model):
                                     name="uq_eleve_registre_ecole"),
         ]
 
-    def save(self, *args, **kwargs):
-        """
-        Tient la fin du matricule (genre, année de naissance) à jour de la
-        fiche, quel que soit l'écran qui la corrige. Le numéro ne change pas.
-        """
-        from . import matricules
-
-        corrige = matricules.ajuster(self.matricule, self.sexe, self.date_naissance)
-        if corrige != self.matricule:
-            self.matricule = corrige
-            if kwargs.get("update_fields") is not None:
-                kwargs["update_fields"] = {*kwargs["update_fields"], "matricule"}
-        super().save(*args, **kwargs)
-
     def __str__(self):
         return f"{self.prenom} {self.nom} ({self.matricule})"
 

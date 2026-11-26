@@ -724,24 +724,36 @@ class TestParcoursEleve(BaseAPI):
         self.assertEqual(r.status_code, 201, r.content)
         return models.Eleve.objects.get(pk=r.data["id"])
 
-    def test_matricule_code_numero_genre_annee(self):
+    def test_matricule_code_annee_ordre_d_arrivee(self):
+        """MIC-2026-0003 : code de l'école, année d'inscription, ordre d'arrivée."""
         self.ecole.code_ecole = "MIC"
         self.ecole.save()
         premier = self._inscrire("Ba", "Aïssatou", "F", "2013-05-10")
         second = self._inscrire("Fall", "Ibrahima", "M", "2012-11-02")
-        self.assertEqual(premier.matricule, "MIC-00001-2-13")
-        self.assertEqual(second.matricule, "MIC-00002-1-12")
+        self.assertEqual(premier.matricule, "MIC-2026-0001")
+        self.assertEqual(second.matricule, "MIC-2026-0002")
 
-    def test_numero_continue_d_une_annee_sur_l_autre(self):
-        """Le numéro est chronologique dans l'école : il ne repart pas à 1 chaque année."""
+    def test_numero_repart_a_1_chaque_annee(self):
         self.ecole.code_ecole = "MIC"
         self.ecole.save()
-        models.Eleve.objects.create(id_ecole=self.ecole, matricule="MIC-00041-1-12",
-                                    nom="Ancien", prenom="Élève")
-        # Un ancien matricule n'entre pas dans le décompte.
         models.Eleve.objects.create(id_ecole=self.ecole, matricule="MIC-2025-0099",
-                                    nom="Très", prenom="Ancien")
-        self.assertEqual(self._inscrire().matricule, "MIC-00042-2-13")
+                                    nom="Promotion", prenom="Passée")
+        self.assertEqual(self._inscrire().matricule, "MIC-2026-0001")
+
+    def test_numero_suit_le_plus_grand_de_l_annee(self):
+        self.ecole.code_ecole = "MIC"
+        self.ecole.save()
+        models.Eleve.objects.create(id_ecole=self.ecole, matricule="MIC-2026-0041",
+                                    nom="Déjà", prenom="Inscrit")
+        # Le format intermédiaire CODE-NNNNN-G-AA n'entre pas dans le décompte.
+        models.Eleve.objects.create(id_ecole=self.ecole, matricule="MIC-00077-1-12",
+                                    nom="Format", prenom="Intermédiaire")
+        self.assertEqual(self._inscrire().matricule, "MIC-2026-0042")
+
+    def test_annee_tiree_du_libelle_de_l_annee_scolaire(self):
+        self.annee.libelle = "Année 2026/2027"
+        self.annee.save()
+        self.assertTrue(self._inscrire().matricule.endswith("-2026-0001"))
 
     def test_sexe_et_naissance_exiges_a_l_inscription(self):
         r = self.client.post("/api/eleves/inscrire/", {
@@ -752,7 +764,7 @@ class TestParcoursEleve(BaseAPI):
         self.assertIn("sexe", r.data)
         self.assertIn("date_naissance", r.data)
 
-    def test_corriger_la_fiche_met_a_jour_la_fin_du_matricule(self):
+    def test_corriger_la_fiche_ne_change_pas_le_matricule(self):
         self.ecole.code_ecole = "MIC"
         self.ecole.save()
         eleve = self._inscrire(sexe="F", naissance="2013-05-10")
@@ -760,15 +772,16 @@ class TestParcoursEleve(BaseAPI):
                               {"sexe": "M", "date_naissance": "2014-01-20"}, format="json")
         self.assertEqual(r.status_code, 200, r.content)
         eleve.refresh_from_db()
-        self.assertEqual(eleve.matricule, "MIC-00001-1-14", "le numéro reste, la fin suit la fiche")
+        self.assertEqual(eleve.matricule, "MIC-2026-0001")
 
-    def test_un_ancien_matricule_n_est_pas_retouche(self):
-        eleve = models.Eleve.objects.create(id_ecole=self.ecole, matricule="ELV-2025-0001",
-                                            nom="Ba", prenom="Awa")
-        eleve.sexe, eleve.date_naissance = "F", date(2013, 5, 10)
-        eleve.save()
-        eleve.refresh_from_db()
-        self.assertEqual(eleve.matricule, "ELV-2025-0001")
+    def test_un_matricule_existant_n_est_jamais_retouche(self):
+        for ancien in ("ELV-2025-0001", "MIC-00001-0-00"):
+            eleve = models.Eleve.objects.create(id_ecole=self.ecole, matricule=ancien,
+                                                nom="Ba", prenom="Awa")
+            eleve.sexe, eleve.date_naissance = "F", date(2013, 5, 10)
+            eleve.save()
+            eleve.refresh_from_db()
+            self.assertEqual(eleve.matricule, ancien)
 
     def test_numerotation_independante_entre_ecoles(self):
         """Le compteur est propre à chaque école, jamais global."""
@@ -789,8 +802,8 @@ class TestParcoursEleve(BaseAPI):
             "id_annee_scolaire": annee_b.pk, "date_inscription": "2026-10-01",
         }, format="json")
         self.assertEqual(r.status_code, 201, r.content)
-        self.assertIn(
-            "-00001-", models.Eleve.objects.get(pk=r.data["id"]).matricule,
+        self.assertTrue(
+            models.Eleve.objects.get(pk=r.data["id"]).matricule.endswith("-2026-0001"),
             "la première élève de l'école B doit porter le numéro 1",
         )
 
@@ -1504,8 +1517,8 @@ class TestImportEleves(BaseAPI):
         self.assertEqual(r.status_code, 201, r.content)
         hamady = models.Eleve.objects.get(id_ecole=self.ecole, nom="Diallo", prenom="Hamady")
         self.assertEqual((hamady.date_naissance, hamady.lieu_naissance), (date(2018, 3, 14), "Thies"))
-        # L'année de naissance entre dans le matricule.
-        self.assertTrue(hamady.matricule.endswith("-18"), hamady.matricule)
+        # Le matricule porte l'année d'inscription, pas celle de naissance.
+        self.assertRegex(hamady.matricule, r"-\d{4}-0001$")
         ramata = models.Eleve.objects.get(id_ecole=self.ecole, nom="Sall")
         self.assertIsNone(ramata.lieu_naissance)
         self.assertTrue(models.Classe.objects.filter(id_ecole=self.ecole, nom="CE2 A").exists())
@@ -1553,25 +1566,34 @@ class TestImportEleves(BaseAPI):
         self.assertEqual(eleve.prenom, "Ibrahima")
         self.assertEqual(eleve.date_premiere_inscription, self.annee.date_debut)
 
-    def test_matricules_au_format_code_numero_genre_annee(self):
-        """Les listes n'ont pas de date de naissance : l'année vaut 00 en attendant la fiche."""
+    def test_matricules_au_format_code_annee_ordre(self):
+        """Dans l'ordre de la liste : MIC-2026-0001, MIC-2026-0002."""
         self.ecole.code_ecole = "MIC"
         self.ecole.save()
         self._importer()
-        matricules = sorted(models.Eleve.objects.filter(id_ecole=self.ecole)
-                            .values_list("matricule", flat=True))
-        self.assertEqual([m[:10] for m in matricules], ["MIC-00001-", "MIC-00002-"])
-        self.assertTrue(all(m.endswith("-00") for m in matricules), matricules)
+        par_nom = dict(models.Eleve.objects.filter(id_ecole=self.ecole)
+                       .values_list("nom", "matricule"))
+        self.assertEqual(par_nom, {"Aidara": "MIC-2026-0001", "Bakhoum": "MIC-2026-0002"})
 
-    def test_completer_la_fiche_d_un_eleve_importe_corrige_son_matricule(self):
+    def test_import_suit_les_inscriptions_deja_faites_dans_l_annee(self):
+        self.ecole.code_ecole = "MIC"
+        self.ecole.save()
+        models.Eleve.objects.create(id_ecole=self.ecole, matricule="MIC-2026-0010",
+                                    nom="Inscrit", prenom="Avant")
+        self._importer()
+        matricules = set(models.Eleve.objects.filter(id_ecole=self.ecole, nom__in=["Aidara", "Bakhoum"])
+                         .values_list("matricule", flat=True))
+        self.assertEqual(matricules, {"MIC-2026-0011", "MIC-2026-0012"})
+
+    def test_completer_la_fiche_d_un_eleve_importe_garde_son_matricule(self):
         self.ecole.code_ecole = "MIC"
         self.ecole.save()
         self._importer()
-        eleve = models.Eleve.objects.filter(id_ecole=self.ecole).order_by("matricule").first()
+        eleve = models.Eleve.objects.get(id_ecole=self.ecole, nom="Aidara")
         scolarite.completer_fiches(self.ecole, [
             {"id": eleve.pk, "sexe": "M", "date_naissance": date(2017, 3, 4)}])
         eleve.refresh_from_db()
-        self.assertEqual(eleve.matricule, "MIC-00001-1-17")
+        self.assertEqual(eleve.matricule, "MIC-2026-0001")
 
     def test_second_import_ne_duplique_pas(self):
         self._importer()
@@ -2547,7 +2569,7 @@ class TestSeedDemo(TestCase):
         # Aïssatou : maths (8/10 → 16, coef 1 ; 15/20, coef 3) = 15,25 sur coef 4 ;
         # français 13 sur coef 2 → (15,25×4 + 13×2) / 6 = 14,50
         premiere = models.Bulletin.objects.get(
-            id_eleve__matricule="MIC-00001-2-13", id_classe=classe)
+            id_eleve__matricule="MIC-2025-0001", id_classe=classe)
         self.assertEqual(premiere.moyenne_generale, Decimal("14.50"))
         self.assertEqual(premiere.rang_classe, 1)
 
@@ -7461,3 +7483,75 @@ class TestPlateformeGestionDesAdmins(TestPlateformeSuperAdmin):
     def test_supprimer_une_ecole_reste_refuse(self):
         r = self.plateforme.delete(f"/api/plateforme/ecoles/{self.ecole.pk}/")
         self.assertEqual(r.status_code, 405)
+
+
+class TestBasculeDesMatricules(BaseAPI):
+    """Migration 0029 : MIC-00001-2-13 devient MIC-2026-0001."""
+
+    def _basculer(self):
+        import importlib
+        from django.apps import apps
+        migration = importlib.import_module(
+            "gestion_scolaire.migrations.0029_matricules_code_annee_ordre")
+        migration.basculer(apps, None)
+
+    def _eleve(self, matricule, annee=None, **extra):
+        eleve = models.Eleve.objects.create(id_ecole=extra.pop("ecole", self.ecole),
+                                            matricule=matricule, nom="Test", prenom=matricule, **extra)
+        if annee is not None:
+            classe = models.Classe.objects.filter(id_annee_scolaire=annee).first()
+            models.Inscription.objects.create(id_eleve=eleve, id_classe=classe,
+                                              id_annee_scolaire=annee,
+                                              date_inscription=annee.date_debut)
+        return eleve
+
+    def test_bascule_dans_l_ordre_d_arrivee_par_annee(self):
+        passee = models.AnneeScolaire.objects.create(
+            id_ecole=self.ecole, libelle="2025-2026",
+            date_debut=date(2025, 10, 1), date_fin=date(2026, 7, 31))
+        models.Classe.objects.create(id_ecole=self.ecole, id_annee_scolaire=passee,
+                                     nom="CI A", capacite_max=30)
+        deja = self._eleve("MIC-2026-0001", self.annee)
+        c = self._eleve("MIC-00003-1-19", self.annee)
+        a = self._eleve("MIC-00001-2-13", self.annee)
+        b = self._eleve("MIC-00002-0-00", passee)
+        sans_inscription = self._eleve("MIC-00004-2-15",
+                                       date_premiere_inscription=date(2026, 10, 2))
+        ancien = self._eleve("ELV-2024-0007")
+
+        self._basculer()
+        for e in (deja, a, b, c, sans_inscription, ancien):
+            e.refresh_from_db()
+        self.assertEqual(deja.matricule, "MIC-2026-0001", "un bon matricule ne bouge pas")
+        self.assertEqual(a.matricule, "MIC-2026-0002", "à la suite du dernier de l'année")
+        self.assertEqual(c.matricule, "MIC-2026-0003", "l'ancien ordre d'arrivée est respecté")
+        self.assertEqual(b.matricule, "MIC-2025-0001", "année de sa première inscription")
+        self.assertEqual(sans_inscription.matricule, "MIC-2026-0004")
+        self.assertEqual(ancien.matricule, "ELV-2024-0007")
+
+    def test_chaque_ecole_a_sa_numerotation(self):
+        annee_b = models.AnneeScolaire.objects.create(
+            id_ecole=self.autre, libelle="2026-2027",
+            date_debut=date(2026, 10, 1), date_fin=date(2027, 7, 31))
+        models.Classe.objects.create(id_ecole=self.autre, id_annee_scolaire=annee_b,
+                                     nom="CI A", capacite_max=30)
+        a = self._eleve("MIC-00001-2-13", self.annee)
+        b = self._eleve("PINS-00001-1-14", annee_b, ecole=self.autre)
+        self._basculer()
+        a.refresh_from_db()
+        b.refresh_from_db()
+        self.assertEqual((a.matricule, b.matricule), ("MIC-2026-0001", "PINS-2026-0001"))
+
+    def test_l_inscription_suivante_continue_apres_la_bascule(self):
+        self.ecole.code_ecole = "MIC"
+        self.ecole.save()
+        self._eleve("MIC-00001-2-13", self.annee)
+        self._eleve("MIC-00002-1-13", self.annee)
+        self._basculer()
+        r = self.client.post("/api/eleves/inscrire/", {
+            "id_ecole": self.ecole.pk, "nom": "Ndiaye", "prenom": "Fatou", "id_classe": self.classe.pk,
+            "sexe": "F", "date_naissance": "2014-05-10",
+            "id_annee_scolaire": self.annee.pk, "date_inscription": "2026-10-01",
+        }, format="json")
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(models.Eleve.objects.get(pk=r.data["id"]).matricule, "MIC-2026-0003")
