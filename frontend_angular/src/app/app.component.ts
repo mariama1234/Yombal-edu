@@ -1,6 +1,7 @@
-import { Component } from '@angular/core';
+import { Component, inject } from '@angular/core';
 import { RouterOutlet } from '@angular/router';
 import { ToastsComponent } from './shared/toast/toasts.component';
+import { InactiviteService } from './core/services/inactivite.service';
 
 @Component({
   selector: 'app-root',
@@ -11,4 +12,10 @@ import { ToastsComponent } from './shared/toast/toasts.component';
 })
 export class AppComponent {
   title = 'frontend_angular';
+  /** Déconnexion après 30 minutes sans activité, avec une minute de préavis. */
+  inactivite = inject(InactiviteService);
+
+  constructor() {
+    this.inactivite.demarrer();
+  }
 }

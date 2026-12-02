@@ -615,6 +615,8 @@ export interface DossierEleve {
   }[];
   pieces: { id: number; type_piece: string; fichier_url: string; date_ajout: string }[];
   resultats: {
+    /** Identifiant du bulletin : GET /bulletins/{id}/pdf/ pour le voir. */
+    id: number;
     periode: string;
     classe: string;
     moyenne_generale: number | null;
@@ -1276,6 +1278,8 @@ export interface AdminEcole {
   role_libelle: string;
   statut: 'actif' | 'inactif';
   date_creation: string;
+  /** Dernière connexion, `null` si le compte ne s'est jamais connecté. */
+  last_login: string | null;
 }
 
 /** Réponse de /plateforme/ecoles/. */

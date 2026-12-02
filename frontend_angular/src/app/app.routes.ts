@@ -105,6 +105,12 @@ export const routes: Routes = [
         loadComponent: () => import('./features/pedagogie/bulletins.component').then((m) => m.BulletinsComponent),
       },
       {
+        // Avant `conseils-classe/:id`, sinon « tableau » serait pris pour un identifiant.
+        path: 'conseils-classe/tableau',
+        data: { module: 'bulletins', personnel: true },
+        loadComponent: () => import('./features/pedagogie/conseil-tableau.component').then((m) => m.ConseilTableauComponent),
+      },
+      {
         path: 'pedagogie/palmares',
         data: { module: 'bulletins', personnel: true },
         loadComponent: () => import('./features/pedagogie/palmares.component').then((m) => m.PalmaresComponent),

@@ -36,7 +36,7 @@ class AdminEcoleSerializer(serializers.ModelSerializer):
     class Meta:
         model = Utilisateur
         fields = ["id", "nom", "prenom", "email", "telephone", "role", "role_libelle",
-                  "statut", "date_creation"]
+                  "statut", "date_creation", "last_login"]
         read_only_fields = fields
 
 

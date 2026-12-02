@@ -214,12 +214,16 @@ def controle_age(ecole, classe, date_naissance, prenom=""):
     Confronte l'âge de l'élève à la fourchette du niveau de `classe`.
 
     Renvoie `None` si rien n'est à signaler — contrôle désactivé, classe sans
-    niveau, niveau sans fourchette, âge dans la fourchette — sinon un dict :
+    niveau, niveau sans fourchette, date de naissance inconnue, âge dans la
+    fourchette — sinon un dict :
 
-    * `code` : `date_naissance_manquante` ou `age_hors_fourchette` ;
+    * `code` : `age_hors_fourchette` ;
     * `message` : la phrase à montrer telle quelle ;
-    * `bloquant` : vrai si l'école bloque, ou s'il manque la date de naissance
-      (on ne peut rien vérifier : on la demande, quelle que soit l'école).
+    * `bloquant` : vrai si l'école bloque.
+
+    La date de naissance est facultative (elle n'entre plus dans le
+    matricule) : sans elle, il n'y a rien à vérifier et l'inscription passe.
+    Le contrôle reprend dès qu'elle est saisie.
     """
     mode = mode_controle_age(ecole)
     niveau = classe.id_niveau if classe.id_niveau_id else None
@@ -227,14 +231,10 @@ def controle_age(ecole, classe, date_naissance, prenom=""):
             or (niveau.age_min is None and niveau.age_max is None)):
         return None
 
-    qui = prenom.strip() or "L'élève"
     if date_naissance is None:
-        return {
-            "code": "date_naissance_manquante",
-            "message": f"Renseignez la date de naissance de {qui} : "
-                       f"le niveau {niveau.libelle} accepte {_fourchette_lisible(niveau)}.",
-            "bloquant": True,
-        }
+        return None
+
+    qui = prenom.strip() or "L'élève"
 
     reference = date_reference_age(ecole, classe.id_annee_scolaire)
     age = age_au(date_naissance, reference)
@@ -1108,6 +1108,7 @@ def dossier(ecole, eleve):
             "date_ajout": p.date_ajout,
         } for p in pieces],
         "resultats": [{
+            "id": b.pk,
             "periode": b.id_periode.libelle,
             "classe": b.id_classe.nom,
             "moyenne_generale": b.moyenne_generale,

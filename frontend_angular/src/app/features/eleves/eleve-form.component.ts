@@ -88,8 +88,8 @@ export class EleveFormComponent implements OnInit {
     // Section 1 — Informations de l'élève
     nom: ['', Validators.required],
     prenom: ['', Validators.required],
-    // Exigée : l'âge se contrôle par rapport au niveau.
-    date_naissance: ['', Validators.required],
+    // Facultative : saisie, elle sert au contrôle de l'âge du niveau.
+    date_naissance: [''],
     lieu_naissance: [''],
     sexe: ['F', Validators.required],
     adresse: [''],

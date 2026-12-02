@@ -54,7 +54,36 @@ def bulletin(ecole, releve, conseil=None):
         sous_titre=_sous_titre(ecole, f"{releve['periode']} · {releve['classe']}"),
         pied=ecole.nom,
     )
+    _rediger_bulletin(document, releve, conseil)
 
+    # Le bulletin se classe par élève : son nom d'abord, puis la période.
+    nom = exports.nom_document("bulletin", eleve["prenom"], eleve["nom"],
+                               releve["classe"], releve["periode"], extension="pdf")
+    return document.rendu(), nom, PDF
+
+
+def bulletins_classe(ecole, classe, periode, bulletins):
+    """
+    Tous les bulletins d'une classe en un seul PDF, un élève par page, pour
+    les imprimer d'un coup. `bulletins` : liste de `(releve, conseil)`.
+    """
+    document = exports.DocumentPDF(
+        titre="Bulletins de notes",
+        sous_titre=_sous_titre(ecole, f"{periode} · {classe}"),
+        pied=ecole.nom,
+    )
+    for index, (releve, conseil) in enumerate(bulletins):
+        if index:
+            document.saut_de_page()
+        _rediger_bulletin(document, releve, conseil)
+    if not bulletins:
+        document.paragraphe("Aucun bulletin enregistré pour cette classe et cette période.")
+    nom = exports.nom_document("bulletins", classe, periode, extension="pdf")
+    return document.rendu(), nom, PDF
+
+
+def _rediger_bulletin(document, releve, conseil):
+    eleve = releve["eleve"]
     document.champs([
         ("Élève", f"{eleve['prenom']} {eleve['nom']}"),
         ("Matricule", eleve["matricule"]),
@@ -86,16 +115,13 @@ def bulletin(ecole, releve, conseil=None):
 
     if conseil:
         document.section("Décision du conseil de classe")
-        document.paragraphe(conseil)
+        for ligne in conseil.splitlines():
+            if ligne.strip():
+                document.paragraphe(ligne)
 
     document.section("Signatures")
     document.paragraphe("Le professeur principal                     "
                         "La Direction                     Les parents", gris=0.45)
-
-    # Le bulletin se classe par élève : son nom d'abord, puis la période.
-    nom = exports.nom_document("bulletin", eleve["prenom"], eleve["nom"],
-                               releve["classe"], releve["periode"], extension="pdf")
-    return document.rendu(), nom, PDF
 
 
 # ---------------------------------------------------------------------------

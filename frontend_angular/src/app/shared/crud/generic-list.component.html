@@ -146,6 +146,8 @@
                     Oui
                   } @else if (item[col.key] === false) {
                     Non
+                  } @else if (col.type === 'date' && item[col.key]) {
+                    {{ item[col.key] | date:'dd/MM/yyyy' }}
                   } @else {
                     {{ item[col.key] ?? '—' }}
                   }
@@ -170,6 +172,9 @@
                 } @else if (config.acces && item.acces_email) {
                   <span style="color:var(--ink-400); font-size:12px;" [title]="item.acces_email">Accès créé</span>
                 }
+                @if (aUnePiece(item)) {
+                  <button class="panel-link" (click)="voirPiece(item)">Voir la pièce</button>
+                }
                 @for (lien of config.liens ?? []; track lien.chemin) {
                   @if (accesOuvert(lien.module)) {
                     <a class="panel-link" [routerLink]="lien.chemin" [queryParams]="parametresLien(lien, item)">{{ lien.label }}</a>
@@ -177,7 +182,7 @@
                 }
                 @if (modifiable()) {
                   <a class="panel-link" [routerLink]="[item.id]">Modifier</a>
-                  <button class="panel-link" style="color:var(--red)" (click)="supprimer(item)">Supprimer</button>
+                  <button class="panel-link" style="color:var(--red)" (click)="demanderSuppression(item)">Supprimer</button>
                 }
               </td>
             </tr>
@@ -192,6 +197,12 @@
       }
     }
   </div>
+}
+
+@if (aSupprimer(); as ligne) {
+  <app-confirmer-suppression [endpoint]="config.endpoint" [id]="ligne.id" [libelle]="libelleLigne(ligne)"
+                             [enCours]="suppressionEnCours()"
+                             (confirme)="supprimer(ligne)" (annule)="aSupprimer.set(null)"></app-confirmer-suppression>
 }
 
 @if (accesPour(); as fiche) {

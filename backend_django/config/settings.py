@@ -342,6 +342,9 @@ SIMPLE_JWT = {
     'ACCESS_TOKEN_LIFETIME': timedelta(hours=8),
     'REFRESH_TOKEN_LIFETIME': timedelta(days=7),
     'ROTATE_REFRESH_TOKENS': True,
+    # Date de dernière connexion, montrée au super administrateur sur la
+    # fiche de chaque administrateur d'école.
+    'UPDATE_LAST_LOGIN': True,
 }
 
 # ============ CORS (Angular en localhost:4200 par défaut) ============

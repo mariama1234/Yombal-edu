@@ -7,7 +7,7 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenObtainPairView
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import Case, Count, IntegerField, Q, Sum, Value, When
+from django.db.models import Case, Count, F, IntegerField, Q, Sum, Value, When
 from django.db.models import Model as DjangoModel
 from django.db.models.deletion import ProtectedError, RestrictedError
 from django.http import FileResponse, HttpResponse
@@ -17,7 +17,7 @@ from datetime import date as date_type
 from django.utils.dateparse import parse_date
 from drf_spectacular.utils import extend_schema
 
-from . import (corbeille, courriels, finances, finances_documents, imports_eleves, justificatifs, models,
+from . import (corbeille, courriels, exports, finances, finances_documents, imports_eleves, justificatifs, models,
                pedagogie, pedagogie_documents, photos, scolarite, serializers)
 from .audit import JournalisationMixin, journaliser
 from .permissions import (ECRITURE, AccesModule, EstAdmin, Profil, acces_du_compte,
@@ -500,6 +500,20 @@ class CorbeilleMixin:
     transaction — une corbeille qui échoue ne doit pas laisser une suppression
     sans retour possible.
     """
+
+    @extend_schema(responses=dict)
+    @action(detail=True, methods=["get"])
+    def dependances(self, request, pk=None):
+        """
+        Ce que la suppression emporterait : GET /api/<liste>/{id}/dependances/
+
+        Lecture seule : rien n'est supprimé. L'écran l'affiche dans la fenêtre
+        de confirmation (« 12 notes, 3 paiements seront supprimés aussi »).
+        """
+        module = getattr(self, "module", None)
+        if module and not peut_ecrire(request.user, module):
+            raise PermissionDenied("Votre profil ne peut pas supprimer dans ce module.")
+        return Response(corbeille.apercu_suppression(self.get_object()))
 
     def perform_destroy(self, instance):
         with transaction.atomic():
@@ -1662,8 +1676,40 @@ class EnseignantViewSet(CreationAccesMixin, CoherenceEcoleMixin, CorbeilleMixin,
     search_fields = ["nom", "prenom", "matricule", "specialite"]
     filterset_fields = ["fonction", "statut", "type_contrat"]
 
+    # Proposées pour le personnel qui n'enseigne pas une matière.
+    SPECIALITES_PERSONNEL = [
+        "Direction", "Encadrement / vie scolaire", "Surveillance", "Secrétariat",
+        "Comptabilité", "Caisse", "Informatique", "Bibliothèque", "Santé / infirmerie",
+        "Gardiennage", "Entretien", "Cuisine / cantine", "Conduite (transport scolaire)",
+    ]
+
     def libelle_de_la_fiche(self, fiche):
         return f"{fiche.nom_complet} ({fiche.matricule})"
+
+    @extend_schema(responses=dict)
+    @action(detail=False, methods=["get"])
+    def specialites(self, request):
+        """
+        Spécialités proposées à la saisie : GET /api/enseignants/specialites/
+
+        Les matières de l'école, les spécialités courantes du personnel, et
+        toutes celles que l'école a déjà saisies : une spécialité tapée une
+        fois est proposée ensuite, sans écran de paramétrage à part.
+        """
+        ecole = request.user.id_ecole_id
+        valeurs = {}
+        sources = (
+            models.Matiere.objects.filter(id_ecole_id=ecole).values_list("nom", flat=True),
+            self.SPECIALITES_PERSONNEL,
+            models.Enseignant.objects.filter(id_ecole_id=ecole).exclude(specialite__isnull=True)
+            .exclude(specialite="").values_list("specialite", flat=True).distinct(),
+        )
+        for source in sources:
+            for valeur in source:
+                propre = " ".join((valeur or "").split())
+                if propre:
+                    valeurs.setdefault(propre.casefold(), propre)
+        return Response({"valeurs": sorted(valeurs.values(), key=str.casefold)})
 
 
 class MatiereViewSet(ReordonnableMixin, CoherenceEcoleMixin, CorbeilleMixin, JournalisationMixin, EcoleFiltreeMixin, viewsets.ModelViewSet):
@@ -1744,6 +1790,105 @@ class ConseilClasseViewSet(PerimetreMixin, CoherenceEcoleMixin, CorbeilleMixin, 
             id_classe__id_ecole_id=self.request.user.id_ecole_id
         )
 
+    def _lignes_tableau(self, conseil):
+        """
+        Une ligne par élève inscrit dans la classe : moyenne et rang du
+        bulletin de la période, appréciation et décision du conseil.
+        """
+        inscriptions = (models.Inscription.objects
+                        .filter(id_classe=conseil.id_classe).filter(scolarite.INSCRIPTIONS_VIVES)
+                        .select_related("id_eleve"))
+        bulletins = {b.id_eleve_id: b for b in models.Bulletin.objects.filter(
+            id_classe=conseil.id_classe, id_periode=conseil.id_periode)}
+        decisions = {d.id_eleve_id: d for d in conseil.decisions_eleves.all()}
+        lignes = []
+        for inscription in inscriptions:
+            eleve = inscription.id_eleve
+            bulletin = bulletins.get(eleve.pk)
+            decision = decisions.get(eleve.pk)
+            lignes.append({
+                "id_eleve": eleve.pk,
+                "matricule": eleve.matricule,
+                "nom": eleve.nom,
+                "prenom": eleve.prenom,
+                "moyenne": bulletin.moyenne_generale if bulletin else None,
+                "rang": bulletin.rang_classe if bulletin else None,
+                # Sans appréciation du conseil, celle du bulletin est proposée.
+                "appreciation": (decision.appreciation if decision and decision.appreciation
+                                 else (bulletin.appreciation_generale if bulletin else None)),
+                "decision": decision.decision if decision else None,
+                "decision_libelle": decision.get_decision_display() if decision and decision.decision else None,
+            })
+        # Dans l'ordre du classement, les élèves sans bulletin à la fin.
+        lignes.sort(key=lambda l: (l["rang"] is None, l["rang"] or 0, l["nom"], l["prenom"]))
+        return lignes
+
+    @extend_schema(responses=dict)
+    @action(detail=True, methods=["get", "post"])
+    def tableau(self, request, pk=None):
+        """
+        Tableau du conseil : GET /api/conseils-classe/{id}/tableau/
+        (élève, moyenne, rang, appréciation, décision), et POST avec
+        `{"lignes": [{"id_eleve", "appreciation", "decision"}]}` pour enregistrer.
+        """
+        conseil = self.get_object()
+        if request.method == "POST":
+            lignes = request.data.get("lignes")
+            if not isinstance(lignes, list):
+                raise ValidationError({"lignes": "Liste attendue."})
+            inscrits = set(models.Inscription.objects.filter(id_classe=conseil.id_classe)
+                           .filter(scolarite.INSCRIPTIONS_VIVES).values_list("id_eleve_id", flat=True))
+            choix = dict(models.DecisionConseil.Decision.choices)
+            with transaction.atomic():
+                for ligne in lignes:
+                    try:
+                        id_eleve = int(ligne.get("id_eleve"))
+                    except (TypeError, ValueError, AttributeError):
+                        raise ValidationError({"lignes": "Chaque ligne doit nommer un élève."})
+                    if id_eleve not in inscrits:
+                        raise ValidationError({"lignes": "Un des élèves n'est pas inscrit dans cette classe."})
+                    decision = ligne.get("decision") or None
+                    if decision is not None and decision not in choix:
+                        raise ValidationError({"lignes": f"Décision inconnue : {decision}."})
+                    appreciation = (str(ligne.get("appreciation") or "").strip()[:255]) or None
+                    models.DecisionConseil.objects.update_or_create(
+                        id_conseil=conseil, id_eleve_id=id_eleve,
+                        defaults={"decision": decision, "appreciation": appreciation})
+            journaliser(request, models.JournalActivite.Action.MODIFICATION, entite="conseil_classe",
+                        id_entite=conseil.pk,
+                        description=f"Décisions du conseil de {conseil.id_classe.nom} ({conseil.id_periode.libelle})")
+        return Response({
+            "conseil": {"id": conseil.pk, "classe": conseil.id_classe.nom,
+                        "periode": conseil.id_periode.libelle, "date": conseil.date_conseil},
+            "decisions": [{"valeur": v, "libelle": l} for v, l in models.DecisionConseil.Decision.choices],
+            "lignes": self._lignes_tableau(conseil),
+        })
+
+    @extend_schema(responses=dict)
+    @action(detail=True, methods=["get"], url_path="admis-export")
+    def admis_export(self, request, pk=None):
+        """
+        Les élèves qui passent en classe supérieure, en Excel :
+        GET /api/conseils-classe/{id}/admis-export/
+        """
+        conseil = self.get_object()
+        admis = [l for l in self._lignes_tableau(conseil)
+                 if l["decision"] in (models.DecisionConseil.Decision.PASSE,
+                                      models.DecisionConseil.Decision.PASSE_SOUS_RESERVE)]
+        moyenne = (lambda v: "" if v is None else f"{float(v):.2f}".replace(".", ","))
+        contenu = exports.classeur_xlsx([(
+            "Admis",
+            ["Matricule", "Nom", "Prénom", "Classe", "Moyenne /20", "Rang", "Décision", "Appréciation"],
+            [[l["matricule"], l["nom"], l["prenom"], conseil.id_classe.nom, moyenne(l["moyenne"]),
+              l["rang"] if l["rang"] is not None else "", l["decision_libelle"], l["appreciation"] or ""]
+             for l in admis],
+        )])
+        nom = exports.nom_document("admis-classe-superieure", conseil.id_classe.nom,
+                                   conseil.id_periode.libelle, extension="xlsx")
+        return _fichier(request, (contenu, nom, pedagogie_documents.XLSX),
+                        description=f"Admis en classe supérieure — {conseil.id_classe.nom}",
+                        entite="conseil_classe")
+
 
 class EvaluationViewSet(PerimetreMixin, CoherenceEcoleMixin, CorbeilleMixin, JournalisationMixin, FiltreParAnneeMixin,
                         viewsets.ModelViewSet):
@@ -1803,14 +1948,23 @@ class EvaluationViewSet(PerimetreMixin, CoherenceEcoleMixin, CorbeilleMixin, Jou
         return Response(resultat)
 
 
-class NoteViewSet(PerimetreMixin, CoherenceEcoleMixin, CorbeilleMixin, JournalisationMixin, viewsets.ModelViewSet):
-    queryset = models.Note.objects.all()
+class NoteViewSet(PerimetreMixin, CoherenceEcoleMixin, CorbeilleMixin, JournalisationMixin, FiltreParAnneeMixin,
+                  viewsets.ModelViewSet):
+    queryset = models.Note.objects.select_related(
+        "id_eleve", "id_evaluation__id_classe", "id_evaluation__id_matiere").all()
     serializer_class = serializers.NoteSerializer
     permission_classes = [AccesModule]
     module = "notes"
     perimetre_famille = "id_eleve"
     perimetre_enseignant = "id_evaluation__id_classe"
-    filterset_fields = ["id_eleve", "id_evaluation"]
+    filterset_fields = ["id_eleve", "id_evaluation", "id_evaluation__id_classe"]
+    chemin_annee = "id_evaluation__id_periode__id_annee_scolaire"
+    search_fields = ["id_eleve__nom", "id_eleve__prenom", "id_eleve__matricule"]
+    # Vue tableau : trier par classe, par évaluation, ou les deux
+    # (`?ordering=id_evaluation__id_classe__nom,-id_evaluation__date_evaluation`).
+    ordering_fields = ["id_evaluation__id_classe__nom", "id_evaluation__date_evaluation",
+                       "id_evaluation__id_matiere__nom", "id_eleve__nom", "id_eleve__prenom",
+                       "valeur", "date_saisie"]
 
     def get_queryset(self):
         return super().get_queryset().filter(id_eleve__id_ecole_id=self.request.user.id_ecole_id)
@@ -1826,7 +1980,7 @@ class BulletinViewSet(PerimetreMixin, CoherenceEcoleMixin, CorbeilleMixin, Journ
     perimetre_famille = "id_eleve"
     perimetre_enseignant = "id_classe"
     actions_personnel = ("generer", "moyennes", "exporter_moyennes", "palmares",
-                         "exporter_palmares", "statistiques", "synthese")
+                         "exporter_palmares", "statistiques", "synthese", "pdf_classe")
     filterset_fields = ["id_eleve", "id_classe", "id_periode"]
     chemin_annee = "id_periode__id_annee_scolaire"
 
@@ -2008,6 +2162,51 @@ class BulletinViewSet(PerimetreMixin, CoherenceEcoleMixin, CorbeilleMixin, Journ
             raise ValidationError({"detail": str(exc)})
 
     @extend_schema(responses=dict)
+    @action(detail=False, methods=["get"], url_path="classe-pdf")
+    def pdf_classe(self, request):
+        """
+        Tous les bulletins enregistrés d'une classe pour une période, en un PDF
+        (un élève par page, dans l'ordre du classement) :
+        GET /api/bulletins/classe-pdf/?id_classe=&id_periode=
+        """
+        ecole, classe, periode = self._classe_et_periode(request)
+        bulletins = (models.Bulletin.objects
+                     .filter(id_classe=classe, id_periode=periode)
+                     .select_related("id_eleve")
+                     .order_by(F("rang_classe").asc(nulls_last=True), "id_eleve__nom", "id_eleve__prenom"))
+        conseil = (models.ConseilClasse.objects.filter(id_classe=classe, id_periode=periode)
+                   .order_by("-date_conseil").first())
+        pages = []
+        for bulletin in bulletins:
+            try:
+                releve = pedagogie.releve_de_notes(ecole, bulletin.id_eleve, periode)
+            except pedagogie.ErreurPedagogie:
+                continue
+            pages.append((releve, self._decision_du_conseil(conseil, bulletin.id_eleve)))
+        return _fichier(
+            request,
+            pedagogie_documents.bulletins_classe(ecole, classe.nom, periode.libelle, pages),
+            description=f"Bulletins de {classe.nom} ({periode.libelle})",
+            entite="bulletin",
+        )
+
+    @staticmethod
+    def _decision_du_conseil(conseil, eleve):
+        """Ce que le bulletin imprime du conseil : la décision de l'élève, puis le compte rendu."""
+        if conseil is None:
+            return None
+        morceaux = []
+        decision = conseil.decisions_eleves.filter(id_eleve=eleve).first()
+        if decision is not None:
+            if decision.decision:
+                morceaux.append(f"Décision : {decision.get_decision_display()}")
+            if decision.appreciation:
+                morceaux.append(f"Appréciation : {decision.appreciation}")
+        if conseil.decisions:
+            morceaux.append(conseil.decisions)
+        return "\n".join(morceaux) or None
+
+    @extend_schema(responses=dict)
     @action(detail=True, methods=["get"])
     def pdf(self, request, pk=None):
         """Bulletin imprimable : GET /api/bulletins/{id}/pdf/"""
@@ -2024,7 +2223,7 @@ class BulletinViewSet(PerimetreMixin, CoherenceEcoleMixin, CorbeilleMixin, Journ
         return _fichier(
             request,
             pedagogie_documents.bulletin(ecole, releve,
-                                         conseil=conseil.decisions if conseil else None),
+                                         conseil=self._decision_du_conseil(conseil, bulletin.id_eleve)),
             description=f"Bulletin de {bulletin.id_eleve.prenom} {bulletin.id_eleve.nom} "
                         f"({bulletin.id_periode.libelle})",
             entite="bulletin",

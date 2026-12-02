@@ -697,9 +697,9 @@ class EleveInscriptionSerializer(serializers.Serializer):
     id_ecole = serializers.PrimaryKeyRelatedField(queryset=models.Ecole.objects.all())
     nom = serializers.CharField(max_length=100)
     prenom = serializers.CharField(max_length=100)
-    # Exigés : la date contrôle l'âge admis dans le niveau ; le sexe tient la
-    # fiche complète dès l'inscription (ils n'entrent plus dans le matricule).
-    date_naissance = serializers.DateField()
+    # Facultative : elle n'entre plus dans le matricule. Saisie, elle sert au
+    # contrôle de l'âge admis dans le niveau. Le sexe reste exigé.
+    date_naissance = serializers.DateField(required=False, allow_null=True)
     lieu_naissance = serializers.CharField(max_length=100, required=False, allow_blank=True,
                                            allow_null=True)
     sexe = serializers.ChoiceField(choices=models.Eleve.Sexe.choices)
@@ -1070,18 +1070,20 @@ class EnseignantSerializer(UniciteParEcoleMixin, AccesFicheMixin):
         nom = attrs.get("nom", getattr(self.instance, "nom", ""))
         if not (nom or "").strip():
             raise serializers.ValidationError({"nom": "Indiquez le nom."})
-        embauche = attrs.get("date_embauche", getattr(self.instance, "date_embauche", None))
-        recrutement = attrs.get("annee_recrutement",
-                                getattr(self.instance, "annee_recrutement", None))
-        if embauche and recrutement and recrutement > embauche.year:
-            raise serializers.ValidationError({
-                "annee_recrutement": "L'année de recrutement ne peut pas suivre la date d'embauche."})
+        if "specialite" in attrs:
+            # « mathématiques  » et « Mathématiques » : une seule entrée dans la liste.
+            specialite = " ".join((attrs["specialite"] or "").split())
+            attrs["specialite"] = (specialite[:1].upper() + specialite[1:]) or None
         return attrs
 
     def _completer(self, validated_data):
-        """Année de recrutement déduite de l'embauche ; matricule attribué s'il manque."""
+        """
+        L'année de recrutement ne se saisit plus : c'est celle de la date
+        d'embauche, tenue à jour quand on corrige cette date.
+        """
+        validated_data.pop("annee_recrutement", None)
         embauche = validated_data.get("date_embauche")
-        if embauche and not validated_data.get("annee_recrutement"):
+        if embauche:
             validated_data["annee_recrutement"] = embauche.year
         return validated_data
 
@@ -1110,17 +1112,44 @@ class MatiereSerializer(serializers.ModelSerializer):
         read_only_fields = ["id_ecole"]
 
 
+def libelle_evaluation(evaluation) -> str:
+    """« Mathématiques — Devoir du 12/10/2026 » : ce qu'une liste de choix doit montrer."""
+    return (f"{evaluation.id_matiere.nom} — {evaluation.get_type_display()} "
+            f"du {evaluation.date_evaluation:%d/%m/%Y}")
+
+
 class EvaluationSerializer(serializers.ModelSerializer):
+    matiere_nom = serializers.CharField(source="id_matiere.nom", read_only=True)
+    classe_nom = serializers.CharField(source="id_classe.nom", read_only=True)
+    periode_libelle = serializers.CharField(source="id_periode.libelle", read_only=True)
+    type_libelle = serializers.CharField(source="get_type_display", read_only=True)
+    libelle = serializers.SerializerMethodField()
+
     class Meta:
         model = models.Evaluation
         fields = "__all__"
 
+    def get_libelle(self, obj) -> str:
+        return f"{libelle_evaluation(obj)} ({obj.id_classe.nom})"
+
 
 class NoteSerializer(serializers.ModelSerializer):
+    eleve_nom = serializers.SerializerMethodField()
+    classe_nom = serializers.CharField(source="id_evaluation.id_classe.nom", read_only=True)
+    evaluation_libelle = serializers.SerializerMethodField()
+    bareme = serializers.DecimalField(source="id_evaluation.bareme", max_digits=5,
+                                      decimal_places=2, read_only=True)
+
     class Meta:
         model = models.Note
         fields = "__all__"
         read_only_fields = ["id_utilisateur"]
+
+    def get_eleve_nom(self, obj) -> str:
+        return f"{obj.id_eleve.prenom} {obj.id_eleve.nom}".strip()
+
+    def get_evaluation_libelle(self, obj) -> str:
+        return libelle_evaluation(obj.id_evaluation)
 
     def create(self, validated_data):
         validated_data["id_utilisateur"] = self.context["request"].user

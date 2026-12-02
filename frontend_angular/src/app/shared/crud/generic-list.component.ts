@@ -5,20 +5,22 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { environment } from '../../../environments/environment';
 import { GenericCrudService } from './generic-crud.service';
 import { ENTITY_CONFIGS } from './entity-configs';
-import { EntityConfig, EtapeSuivante, FiltreConfig, LienLigne, RowAction } from './crud-config.model';
+import { EntityConfig, EtapeSuivante, FieldConfig, FiltreConfig, LienLigne, RowAction } from './crud-config.model';
 import { CreerAccesComponent } from '../acces/creer-acces.component';
 import { PaginationComponent } from '../pagination/pagination.component';
+import { ConfirmerSuppressionComponent } from './confirmer-suppression.component';
 import { AnneeScolaireService } from '../../core/services/annee-scolaire.service';
 import { ToastService } from '../../core/services/toast.service';
 import { AuthService } from '../../core/services/auth.service';
 import { Module } from '../../core/models/models';
 import { MODULE_DE_L_ENTITE } from '../../core/guards/acces.guard';
 import { dateDuJour } from '../dates';
+import { ouvrirDansUnOnglet } from '../fichiers';
 
 @Component({
   selector: 'app-generic-list',
   standalone: true,
-  imports: [CommonModule, RouterLink, CreerAccesComponent, PaginationComponent],
+  imports: [CommonModule, RouterLink, CreerAccesComponent, PaginationComponent, ConfirmerSuppressionComponent],
   templateUrl: './generic-list.component.html',
 })
 export class GenericListComponent implements OnInit {
@@ -278,6 +280,32 @@ export class GenericListComponent implements OnInit {
     });
   }
 
+  // ---- Pièce jointe -----------------------------------------------------------
+
+  /** Le champ « fichier » de l'écran (justificatif d'absence, de dépense), s'il y en a un. */
+  champFichier(): FieldConfig | undefined {
+    return this.config?.fields.find((f) => f.type === 'fichier' && !!f.fichier);
+  }
+
+  aUnePiece(item: any): boolean {
+    const champ = this.champFichier();
+    return !!champ?.fichier && !!item[champ.fichier.presente];
+  }
+
+  /** Ouvre la pièce depuis la liste, sans passer par le formulaire. */
+  voirPiece(item: any): void {
+    const champ = this.champFichier();
+    if (!champ?.fichier) return;
+    const afficher = ouvrirDansUnOnglet();
+    this.crud.lireFichier(this.config.endpoint, item.id, champ.fichier.chemin).subscribe({
+      next: (blob) => afficher(blob),
+      error: () => {
+        afficher(null);
+        this.erreur.set('La pièce jointe est introuvable sur le serveur : joignez-la de nouveau depuis « Modifier ».');
+      },
+    });
+  }
+
   // ---- Téléchargement --------------------------------------------------------
 
   telecharger(): void {
@@ -320,22 +348,43 @@ export class GenericListComponent implements OnInit {
     return Object.values(this.valeursFiltres()).some((v) => !!v);
   }
 
+  /** Ligne dont on confirme la suppression (fenêtre avec ses dépendances). */
+  aSupprimer = signal<any | null>(null);
+  suppressionEnCours = signal(false);
+
+  libelleLigne(item: any): string {
+    const colonne = this.config.columns[0]?.key;
+    return String(item.nom_complet ?? item.libelle ?? (colonne && item[colonne]) ?? `#${item.id}`);
+  }
+
+  /** Ouvre la fenêtre qui liste ce que la suppression emporterait. */
+  demanderSuppression(item: any): void {
+    this.erreur.set(null);
+    this.aSupprimer.set(item);
+  }
+
   supprimer(item: any): void {
-    if (!confirm('Supprimer cet élément ? Il restera récupérable depuis la corbeille.')) return;
+    this.suppressionEnCours.set(true);
     this.erreur.set(null);
     this.dernierSupprime.set(null);
     this.enregistre.set(null);
     this.crud.remove(this.config.endpoint, item.id).subscribe({
       next: () => {
         const colonne = this.config.columns[0]?.key;
-        this.dernierSupprime.set(String((colonne && item[colonne]) ?? `#${item.id}`));
+        this.dernierSupprime.set(colonne ? this.libelleLigne(item) : `#${item.id}`);
+        this.aSupprimer.set(null);
+        this.suppressionEnCours.set(false);
         this.toast.succes('Placé dans la corbeille',
                           `« ${this.dernierSupprime()} » reste récupérable depuis la corbeille.`);
         // Une année supprimée ne doit plus être proposée dans le bandeau haut.
         if (this.config.endpoint === 'annees-scolaires') this.annees.recharger();
         this.charger();
       },
-      error: (e) => this.erreur.set(e?.error?.detail ?? 'La suppression a échoué.'),
+      error: (e) => {
+        this.aSupprimer.set(null);
+        this.suppressionEnCours.set(false);
+        this.erreur.set(e?.error?.detail ?? 'La suppression a échoué.');
+      },
     });
   }
 

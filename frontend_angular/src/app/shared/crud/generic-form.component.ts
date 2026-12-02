@@ -13,6 +13,7 @@ import { Module } from '../../core/models/models';
 import { dateDuJour, pasDansLeFutur } from '../dates';
 import { EnfantsParentComponent } from '../parents/enfants-parent.component';
 
+import { messageRefusFichier, ouvrirDansUnOnglet, reduireImage } from '../fichiers';
 @Component({
   selector: 'app-generic-form',
   standalone: true,
@@ -25,6 +26,8 @@ export class GenericFormComponent implements OnInit {
   modeEdition = false;
   idEnCours: number | null = null;
   optionsParChamp: Record<string, any[]> = {};
+  /** Propositions des champs texte à `suggestions` (spécialités…). */
+  suggestionsParChamp = signal<Record<string, string[]>>({});
   /**
    * Valeurs de la ligne ouverte en modification : ce qui est déjà imputé
    * ailleurs (un budget, par exemple) et ne doit pas être décompté deux fois.
@@ -57,6 +60,7 @@ export class GenericFormComponent implements OnInit {
       this.config = ENTITY_CONFIGS[data['entityKey']];
       this.construireFormulaire();
       this.chargerOptions();
+      this.chargerSuggestions();
 
       this.suivreLesChampsSources();
 
@@ -137,6 +141,16 @@ export class GenericFormComponent implements OnInit {
     }
     if (controle.hasError('dateFuture')) return 'La date ne peut pas dépasser aujourd’hui.';
     return 'Valeur invalide.';
+  }
+
+  private chargerSuggestions(): void {
+    for (const field of this.config.fields) {
+      if (!field.suggestions) continue;
+      this.crud.valeurs(field.suggestions).subscribe({
+        next: (r) => this.suggestionsParChamp.update((s) => ({ ...s, [field.key]: r.valeurs ?? [] })),
+        error: () => {},
+      });
+    }
   }
 
   private chargerOptions(): void {
@@ -424,8 +438,7 @@ export class GenericFormComponent implements OnInit {
             this.valeursInitiales = enregistre ?? this.valeursInitiales;
             this.erreurFichier.set(
               'L’enregistrement est fait, mais la pièce jointe a été refusée : '
-              + (e?.error?.fichier?.[0] ?? e?.error?.fichier ?? e?.error?.detail
-                 ?? 'réessayez avec un autre fichier.'));
+              + messageRefusFichier(e));
           },
         });
       },
@@ -508,12 +521,19 @@ export class GenericFormComponent implements OnInit {
         && !this.retraits()[field.key];
   }
 
-  choisirFichier(field: FieldConfig, evenement: Event): void {
+  async choisirFichier(field: FieldConfig, evenement: Event): Promise<void> {
     const entree = evenement.target as HTMLInputElement;
-    const fichier = entree.files?.[0];
+    const choisi = entree.files?.[0];
     entree.value = '';
-    if (!fichier) return;
+    if (!choisi) return;
     this.erreurFichier.set(null);
+    // Une photo de téléphone est réduite avant l'envoi : trop lourde, elle
+    // était refusée par le serveur et la pièce « ne s'enregistrait pas ».
+    const fichier = await reduireImage(choisi);
+    if (fichier.size > 5 * 1024 * 1024) {
+      this.erreurFichier.set('Fichier trop lourd : 5 Mo au plus. Pour un PDF, réduisez-le ou prenez une photo.');
+      return;
+    }
     this.fichiersChoisis.update((f) => ({ ...f, [field.key]: fichier }));
   }
 
@@ -532,14 +552,13 @@ export class GenericFormComponent implements OnInit {
   /** Ouvre la pièce déjà jointe dans un nouvel onglet, le temps de la relire. */
   ouvrirPiece(field: FieldConfig): void {
     if (!field.fichier || this.idEnCours === null) return;
+    const afficher = ouvrirDansUnOnglet();
     this.crud.lireFichier(this.config.endpoint, this.idEnCours, field.fichier.chemin).subscribe({
-      next: (blob) => {
-        const url = URL.createObjectURL(blob);
-        window.open(url, '_blank');
-        // Révoqué plus tard : trop tôt, l'onglet n'a pas fini de la lire.
-        setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      next: (blob) => afficher(blob),
+      error: () => {
+        afficher(null);
+        this.erreurFichier.set('Cette pièce n’a pas pu être ouverte : le fichier est introuvable sur le serveur.');
       },
-      error: () => this.erreurFichier.set('Cette pièce n’a pas pu être ouverte.'),
     });
   }
 

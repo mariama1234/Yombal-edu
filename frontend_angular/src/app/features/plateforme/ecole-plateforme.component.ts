@@ -226,19 +226,17 @@ import { PlateformeService } from './plateforme.service';
                   </div>
                 </form>
               } @else {
-                <div class="pf-admin">
+                <!-- Un clic ouvre la fiche : on la lit avant de modifier ou supprimer. -->
+                <button type="button" class="pf-admin pf-admin-cliquable" (click)="adminDetail.set(a)"
+                        [attr.aria-label]="'Voir la fiche de ' + a.prenom + ' ' + a.nom">
                   <span class="pf-mini-avatar">{{ a.prenom[0] }}{{ a.nom[0] }}</span>
                   <div class="pf-admin-infos">
                     <strong>{{ a.prenom }} {{ a.nom }}</strong>
                     <span>{{ a.email }}</span>
-                    <span class="hint">{{ a.role_libelle }}@if (a.telephone) { · {{ a.telephone }} }@if (a.statut !== 'actif') { · inactif }</span>
+                    <span class="hint">{{ a.role_libelle }}@if (a.statut !== 'actif') { · inactif }</span>
                   </div>
-                  <div class="pf-admin-actions">
-                    <button type="button" class="panel-link" [disabled]="enregistrement()" (click)="modifierAdmin(a)">Modifier</button>
-                    <button type="button" class="panel-link" style="color:var(--red);" [disabled]="enregistrement()"
-                            (click)="supprimerAdmin(e, a)">Supprimer</button>
-                  </div>
-                </div>
+                  <span class="panel-link" aria-hidden="true">Voir →</span>
+                </button>
               }
             } @empty {
               <p style="color:var(--red); font-size:13px; margin:0;">Aucun administrateur : personne ne peut se connecter à cette école.</p>
@@ -266,6 +264,39 @@ import { PlateformeService } from './plateforme.service';
         </aside>
       }
     </div>
+
+    @if (adminDetail(); as a) {
+      <div class="fenetre-voile" role="presentation" (click)="adminDetail.set(null)">
+        <div class="fenetre" role="dialog" aria-modal="true" aria-labelledby="titre-admin"
+             (click)="$event.stopPropagation()">
+          <div style="display:flex; align-items:center; gap:12px; margin-bottom:14px;">
+            <span class="pf-mini-avatar" style="width:44px; height:44px; font-size:15px;">{{ a.prenom[0] }}{{ a.nom[0] }}</span>
+            <div>
+              <div id="titre-admin" class="fenetre-titre" style="margin:0;">{{ a.prenom }} {{ a.nom }}</div>
+              <span class="pill" [class]="a.statut === 'actif' ? 'a_jour' : 'non_paye'">
+                {{ a.statut === 'actif' ? 'Actif' : 'Inactif — ne peut pas se connecter' }}
+              </span>
+            </div>
+          </div>
+          <ul class="fenetre-liste">
+            <li><span>Rôle</span><strong>{{ a.role_libelle }}</strong></li>
+            <li><span>E-mail de connexion</span><strong style="overflow-wrap:anywhere;">{{ a.email }}</strong></li>
+            <li><span>Téléphone</span><strong>{{ a.telephone || '—' }}</strong></li>
+            <li><span>École</span><strong>{{ ecole()?.nom }}</strong></li>
+            <li><span>Compte créé le</span><strong>{{ a.date_creation | date:'dd/MM/yyyy à HH:mm' }}</strong></li>
+            <li><span>Dernière connexion</span>
+              <strong>{{ a.last_login ? (a.last_login | date:'dd/MM/yyyy à HH:mm') : 'Jamais connecté' }}</strong></li>
+          </ul>
+          <div class="fenetre-actions">
+            <button type="button" class="btn-ghost" (click)="adminDetail.set(null)">Fermer</button>
+            <button type="button" class="btn-ghost" style="color:var(--red);" [disabled]="enregistrement()"
+                    (click)="adminDetail.set(null); supprimerAdmin(ecole()!, a)">Supprimer</button>
+            <button type="button" class="btn-primary" [disabled]="enregistrement()"
+                    (click)="adminDetail.set(null); modifierAdmin(a)">Modifier</button>
+          </div>
+        </div>
+      </div>
+    }
   `,
 })
 export class EcolePlateformeComponent implements OnInit {
@@ -281,6 +312,8 @@ export class EcolePlateformeComponent implements OnInit {
   erreurGenerale = signal<string | null>(null);
   ajoutOuvert = signal(false);
   erreurAdmin = signal<string | null>(null);
+  /** Administrateur dont la fiche est ouverte (lecture seule), ou `null`. */
+  adminDetail = signal<AdminEcole | null>(null);
   /** Administrateur en cours de modification, ou `null`. */
   enEdition = signal<AdminEcole | null>(null);
   erreurEdition = signal<string | null>(null);

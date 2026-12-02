@@ -77,6 +77,12 @@ export class PedagogieService {
   }
 
   // ---- Téléchargements -------------------------------------------------
+
+  /** Le fichier lui-même, pour l'ouvrir dans un onglet (bulletin à lire ou imprimer). */
+  fichier(chemin: string, filtres: Filtres = {}): Observable<Blob> {
+    return this.http.get(`${this.base}${chemin}`, { params: this.params(filtres), responseType: 'blob' });
+  }
+
   telecharger(chemin: string, filtres: Filtres = {}): Observable<unknown> {
     return this.http
       .get(`${this.base}${chemin}`, {

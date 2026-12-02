@@ -82,6 +82,9 @@ export class AuthService {
         tap((res) => {
           localStorage.setItem(this.ACCESS_KEY, res.access);
           localStorage.setItem(this.REFRESH_KEY, res.refresh);
+          // Repart de zéro : une activité ancienne déconnecterait aussitôt
+          // (voir InactiviteService, qui lit cette clé).
+          localStorage.setItem('yombaledu.derniere_activite', String(Date.now()));
         })
       );
   }

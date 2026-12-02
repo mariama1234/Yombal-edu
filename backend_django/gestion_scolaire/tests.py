@@ -755,14 +755,14 @@ class TestParcoursEleve(BaseAPI):
         self.annee.save()
         self.assertTrue(self._inscrire().matricule.endswith("-2026-0001"))
 
-    def test_sexe_et_naissance_exiges_a_l_inscription(self):
+    def test_sexe_exige_date_de_naissance_facultative(self):
         r = self.client.post("/api/eleves/inscrire/", {
             "nom": "Ba", "prenom": "Awa", "id_classe": self.classe.pk,
             "id_annee_scolaire": self.annee.pk, "date_inscription": "2026-10-01",
         }, format="json")
         self.assertEqual(r.status_code, 400, r.content)
         self.assertIn("sexe", r.data)
-        self.assertIn("date_naissance", r.data)
+        self.assertNotIn("date_naissance", r.data)
 
     def test_corriger_la_fiche_ne_change_pas_le_matricule(self):
         self.ecole.code_ecole = "MIC"
@@ -6549,10 +6549,12 @@ class TestControleAgeInscription(InscriptionParFormulaire, BaseAPI):
         self._parametre("controle_age_inscription", "desactive")
         self.assertEqual(self._inscrire(date_naissance="2009-03-01").status_code, 201)
 
-    def test_sans_date_de_naissance_on_la_demande(self):
+    def test_sans_date_de_naissance_l_inscription_passe(self):
+        """Date facultative : sans elle, rien à contrôler, l'élève est inscrit."""
         reponse = self._inscrire(date_naissance=None)
-        self.assertEqual(reponse.status_code, 400, reponse.content)
-        self.assertIn("date_naissance", reponse.data)
+        self.assertEqual(reponse.status_code, 201, reponse.content)
+        eleve = models.Eleve.objects.get(pk=reponse.data["id"])
+        self.assertIsNone(eleve.date_naissance)
 
     def test_classe_sans_niveau_pas_de_controle(self):
         self.classe.id_niveau = None
@@ -6611,15 +6613,12 @@ class TestControleAgeReinscription(BaseRentree):
         self.assertEqual(models.HistoriqueScolaire.objects.filter(
             type_evenement="derogation_age").count(), 1)
 
-    def test_un_eleve_sans_date_bloque_la_classe_jusqua_ce_quon_le_decoche(self):
+    def test_un_eleve_sans_date_ne_bloque_pas_la_classe(self):
+        """Sans date de naissance, pas de contrôle d'âge : l'élève passe avec les autres."""
         self.eleves[0].date_naissance = None
         self.eleves[0].save()
         reponse = self.client.post("/api/inscriptions/reinscrire/",
                                    self._corps(valider=True, derogation_age=True), format="json")
-        self.assertEqual(reponse.status_code, 400, reponse.content)
-        self.assertIn("Décochez", str(reponse.data))
-        reponse = self.client.post("/api/inscriptions/reinscrire/", self._corps(
-            valider=True, eleves=[self.eleves[1].pk]), format="json")
         self.assertEqual(reponse.status_code, 201, reponse.content)
 
 
@@ -7555,3 +7554,147 @@ class TestBasculeDesMatricules(BaseAPI):
         }, format="json")
         self.assertEqual(r.status_code, 201, r.content)
         self.assertEqual(models.Eleve.objects.get(pk=r.data["id"]).matricule, "MIC-2026-0003")
+
+
+class TestRetoursDecembre(BaseNotes):
+    """Retours de décembre : suppression, notes, évaluations, bulletins, conseil, personnel."""
+
+    def setUp(self):
+        super().setUp()
+        for eleve, valeur in zip(self.eleves, (18, 12, 9)):
+            models.Note.objects.create(id_eleve=eleve, id_evaluation=self.composition,
+                                       id_utilisateur=self.admin, valeur=valeur)
+
+    # -- 1. Suppression : ce qui part avec l'élément ----------------------
+    def test_dependances_d_un_eleve(self):
+        r = self.client.get(f"/api/eleves/{self.eleves[0].pk}/dependances/")
+        self.assertEqual(r.status_code, 200, r.content)
+        elements = {e["libelle"]: e["nombre"] for e in r.data["elements"]}
+        self.assertEqual(elements.get("note"), 1)
+        self.assertEqual(elements.get("inscription"), 1)
+        self.assertIsNone(r.data["bloque"])
+        self.assertTrue(models.Eleve.objects.filter(pk=self.eleves[0].pk).exists(), "rien n'est supprimé")
+
+    def test_dependances_d_une_evaluation(self):
+        r = self.client.get(f"/api/evaluations/{self.composition.pk}/dependances/")
+        self.assertEqual({e["libelle"]: e["nombre"] for e in r.data["elements"]}, {"notes": 3})
+
+    def test_dependances_reservees_a_qui_peut_supprimer(self):
+        parent = self._client(self.parent_user.email)
+        r = parent.get(f"/api/eleves/{self.eleves[0].pk}/dependances/")
+        self.assertIn(r.status_code, (403, 404))
+
+    # -- 8 et 10. Évaluations et notes : classe, évaluation, tri ------------
+    def test_evaluation_porte_sa_classe(self):
+        r = self.client.get("/api/evaluations/", {"id_classe": self.classe.pk})
+        ligne = next(e for e in self.resultats(r) if e["id"] == self.composition.pk)
+        self.assertEqual(ligne["classe_nom"], "6ème A")
+        self.assertEqual(ligne["matiere_nom"], "Mathématiques")
+        self.assertIn("Composition du 10/12/2026", ligne["libelle"])
+
+    def test_notes_avec_classe_et_evaluation(self):
+        r = self.client.get("/api/notes/")
+        ligne = self.resultats(r)[0]
+        self.assertEqual(ligne["classe_nom"], "6ème A")
+        self.assertTrue(ligne["evaluation_libelle"].startswith("Mathématiques — Composition"))
+
+    def test_notes_triees_par_classe_puis_evaluation(self):
+        autre = models.Classe.objects.create(id_ecole=self.ecole, id_annee_scolaire=self.annee,
+                                             nom="5ème A", capacite_max=30)
+        eleve = self._inscrire("E-9", "Zorro", classe=autre)
+        evaluation = models.Evaluation.objects.create(
+            id_matiere=self.matiere, id_classe=autre, id_periode=self.periode,
+            type="devoir", date_evaluation=date(2026, 11, 2))
+        models.Note.objects.create(id_eleve=eleve, id_evaluation=evaluation,
+                                   id_utilisateur=self.admin, valeur=10)
+        tri = ("id_evaluation__id_classe__nom,-id_evaluation__date_evaluation,"
+               "id_evaluation__id_matiere__nom,id_eleve__nom,id_eleve__prenom")
+        r = self.client.get("/api/notes/", {"ordering": tri})
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual([l["classe_nom"] for l in self.resultats(r)], ["5ème A", "6ème A", "6ème A", "6ème A"])
+        filtre = self.client.get("/api/notes/", {"id_evaluation__id_classe": autre.pk})
+        self.assertEqual(filtre.data["count"], 1)
+
+    # -- 5. Personnel : spécialités et année de recrutement -----------------
+    def test_specialites_proposees_et_creees(self):
+        self.client.post("/api/enseignants/", {"nom": "Diop", "specialite": "  arabe  coranique "},
+                         format="json")
+        r = self.client.get("/api/enseignants/specialites/")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertIn("Mathématiques", r.data["valeurs"])
+        self.assertIn("Surveillance", r.data["valeurs"])
+        self.assertIn("Arabe coranique", r.data["valeurs"], "une spécialité tapée est proposée ensuite")
+
+    def test_annee_de_recrutement_tiree_de_l_embauche(self):
+        r = self.client.post("/api/enseignants/", {
+            "nom": "Sarr", "date_embauche": "2019-09-02", "annee_recrutement": 2001}, format="json")
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(r.data["annee_recrutement"], 2019)
+        r = self.client.patch(f"/api/enseignants/{r.data['id']}/", {"date_embauche": "2021-01-04"},
+                              format="json")
+        self.assertEqual(r.data["annee_recrutement"], 2021)
+
+    # -- 12 et 13. Bulletins et conseil de classe ---------------------------
+    def _bulletins(self):
+        r = self.client.post("/api/bulletins/generer/", {
+            "id_classe": self.classe.pk, "id_periode": self.periode.pk, "valider": True}, format="json")
+        self.assertIn(r.status_code, (200, 201), r.content)
+
+    def _conseil(self):
+        return models.ConseilClasse.objects.create(id_classe=self.classe, id_periode=self.periode,
+                                                   date_conseil=date(2026, 12, 18))
+
+    def test_pdf_de_toute_la_classe(self):
+        self._bulletins()
+        r = self.client.get("/api/bulletins/classe-pdf/",
+                            {"id_classe": self.classe.pk, "id_periode": self.periode.pk})
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.content.startswith(b"%PDF"))
+        self.assertGreaterEqual(r.content.count(b"/Type /Page "), 3, "une page par élève")
+
+    def test_tableau_du_conseil_et_admis_en_excel(self):
+        self._bulletins()
+        conseil = self._conseil()
+        r = self.client.get(f"/api/conseils-classe/{conseil.pk}/tableau/")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual([l["rang"] for l in r.data["lignes"]], [1, 2, 3])
+        premier, second, dernier = (l["id_eleve"] for l in r.data["lignes"])
+        r = self.client.post(f"/api/conseils-classe/{conseil.pk}/tableau/", {"lignes": [
+            {"id_eleve": premier, "decision": "passe", "appreciation": "Félicitations"},
+            {"id_eleve": second, "decision": "passe_sous_reserve"},
+            {"id_eleve": dernier, "decision": "redouble"},
+        ]}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.data["lignes"][0]["appreciation"], "Félicitations")
+
+        export = self.client.get(f"/api/conseils-classe/{conseil.pk}/admis-export/")
+        self.assertEqual(export.status_code, 200)
+        from openpyxl import load_workbook
+        feuille = load_workbook(io.BytesIO(export.content)).active
+        self.assertEqual(feuille.max_row, 3, "en-tête + les deux admis, pas le redoublant")
+
+        bulletin = models.Bulletin.objects.get(id_eleve_id=premier, id_periode=self.periode)
+        pdf = self.client.get(f"/api/bulletins/{bulletin.pk}/pdf/")
+        self.assertEqual(pdf.status_code, 200)
+
+    def test_decision_inconnue_ou_eleve_d_une_autre_classe_refuses(self):
+        conseil = self._conseil()
+        r = self.client.post(f"/api/conseils-classe/{conseil.pk}/tableau/",
+                             {"lignes": [{"id_eleve": self.eleves[0].pk, "decision": "promu"}]}, format="json")
+        self.assertEqual(r.status_code, 400)
+        intrus = models.Eleve.objects.create(id_ecole=self.ecole, matricule="X-1", nom="Intrus", prenom="X")
+        r = self.client.post(f"/api/conseils-classe/{conseil.pk}/tableau/",
+                             {"lignes": [{"id_eleve": intrus.pk, "decision": "passe"}]}, format="json")
+        self.assertEqual(r.status_code, 400)
+
+    def test_un_parent_ne_voit_pas_le_tableau(self):
+        conseil = self._conseil()
+        parent = self._client(self.parent_user.email)
+        self.assertIn(parent.get(f"/api/conseils-classe/{conseil.pk}/tableau/").status_code, (403, 404))
+
+
+class TestFicheAdminPlateforme(TestPlateformeSuperAdmin):
+    def test_derniere_connexion_visible(self):
+        r = self.plateforme.get(f"/api/plateforme/ecoles/{self.ecole.pk}/")
+        admin = next(a for a in r.data["admins"] if a["id"] == self.admin.pk)
+        self.assertIsNotNone(admin["last_login"], "le compte s'est connecté dans le setUp")

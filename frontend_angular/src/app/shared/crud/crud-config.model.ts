@@ -90,6 +90,12 @@ export interface FieldConfig {
    */
   optionsFiltrePar?: { champ: string; param: string };
   placeholder?: string;
+  /**
+   * Champ texte avec propositions : chemin d'API (ex. `enseignants/specialites`)
+   * qui renvoie `{ valeurs: string[] }`. On choisit dans la liste ou on tape
+   * une valeur nouvelle, qui sera proposée la fois suivante.
+   */
+  suggestions?: string;
   span2?: boolean;
   /**
    * Valeur proposée à la création, que l'utilisateur peut changer.

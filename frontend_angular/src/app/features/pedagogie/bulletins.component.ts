@@ -12,6 +12,7 @@ import {
   ResultatBulletins,
 } from '../../core/models/models';
 import { PedagogieService } from './pedagogie.service';
+import { ouvrirDansUnOnglet } from '../../shared/fichiers';
 import { AnneeScolaireService } from '../../core/services/annee-scolaire.service';
 import { SiAccesDirective } from '../../shared/acces/si-acces.directive';
 
@@ -85,7 +86,38 @@ export class BulletinsComponent implements OnInit {
     this.form.valueChanges.subscribe(() => {
       this.apercu.set(null);
       this.resultat.set(null);
+      this.bulletins.set([]);
+      // Classe et période choisies : le tableau s'affiche tout de suite, avec
+      // les bulletins déjà enregistrés à consulter, sans rien régénérer.
+      const v = this.form.getRawValue();
+      if (v.id_classe && v.id_periode) {
+        this.chargerBulletins();
+        this.previsualiser();
+      }
     });
+  }
+
+  /** Ouvre le bulletin d'un élève dans un onglet, prêt à lire ou imprimer. */
+  voirBulletin(idEleve: number): void {
+    const id = this.idBulletin(idEleve);
+    if (!id) return;
+    const afficher = ouvrirDansUnOnglet();
+    this.pedagogie.fichier(`/bulletins/${id}/pdf/`).subscribe({
+      next: (blob) => afficher(blob),
+      error: (e) => { afficher(null); this.erreur.set(this.message(e)); },
+    });
+  }
+
+  /** Tous les bulletins de la classe, un par page, dans un onglet. */
+  voirBulletinsClasse(): void {
+    const v = this.form.getRawValue();
+    if (!v.id_classe || !v.id_periode) return;
+    const afficher = ouvrirDansUnOnglet();
+    this.pedagogie.fichier('/bulletins/classe-pdf/', { id_classe: v.id_classe, id_periode: v.id_periode })
+      .subscribe({
+        next: (blob) => afficher(blob),
+        error: (e) => { afficher(null); this.erreur.set(this.message(e)); },
+      });
   }
 
   private appeler(valider: boolean, sur: (r: ResultatBulletins) => void): void {

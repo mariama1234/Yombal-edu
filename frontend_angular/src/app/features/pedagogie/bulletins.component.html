@@ -50,10 +50,14 @@
     <div class="panel-head">
       <div class="panel-title">
         {{ r.classe }} — {{ r.periode }}
-        @if (apercu()) { <span class="chip">aperçu, rien n'est écrit</span> }
+        @if (apercu() && !bulletins().length) { <span class="chip">aperçu, rien n'est écrit</span> }
+        @if (apercu() && bulletins().length) { <span class="chip">{{ bulletins().length }} bulletin(s) déjà enregistré(s)</span> }
         @if (resultat()) { <span class="chip">bulletins enregistrés ✅</span> }
       </div>
       <div class="form-actions" style="margin:0;">
+        @if (bulletins().length) {
+          <button type="button" class="btn-primary" (click)="voirBulletinsClasse()">Tous les bulletins (PDF)</button>
+        }
         <button type="button" class="btn-ghost" (click)="exporterMoyennes('xlsx')">Excel</button>
         <button type="button" class="btn-ghost" (click)="exporterMoyennes('pdf')">PDF</button>
       </div>
@@ -95,7 +99,7 @@
             @for (m of matieres(); track m) { <th>{{ m }}</th> }
             <th>Moyenne</th>
             <th>Appréciation</th>
-            @if (resultat()) { <th>Bulletin</th> }
+            @if (bulletins().length) { <th>Bulletin</th> }
           </tr>
         </thead>
         <tbody>
@@ -108,10 +112,12 @@
               }
               <td class="mono"><strong>{{ l.moyenne_generale !== null ? (l.moyenne_generale | number:'1.2-2') : '—' }}</strong></td>
               <td>{{ l.appreciation ?? '—' }}</td>
-              @if (resultat()) {
-                <td>
+              @if (bulletins().length) {
+                <td style="white-space:nowrap;">
                   @if (idBulletin(l.id_eleve)) {
                     <button type="button" class="btn-ghost" style="padding:4px 10px; font-size:12px;"
+                            (click)="voirBulletin(l.id_eleve)">Voir</button>
+                    <button type="button" class="btn-ghost" style="padding:4px 10px; font-size:12px; margin-left:4px;"
                             (click)="telechargerBulletin(l.id_eleve)">PDF</button>
                   } @else { <span class="hint">—</span> }
                 </td>
@@ -125,7 +131,7 @@
     @if (apercu(); as a) {
       <div class="form-actions">
         <button class="btn-primary" (click)="valider()" [disabled]="occupe() || a.bulletins === 0">
-          {{ occupe() ? 'Génération…' : 'Enregistrer ' + a.bulletins + ' bulletin(s)' }}
+          {{ occupe() ? 'Génération…' : (bulletins().length ? 'Mettre à jour ' : 'Enregistrer ') + a.bulletins + ' bulletin(s)' }}
         </button>
       </div>
       @if (a.sans_note > 0) {

@@ -1,7 +1,7 @@
 import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { HttpClient } from '@angular/common/http';
 import { environment } from '../../../environments/environment';
 import { Classe, DossierEleve, Paginated, PeriodeScolaire } from '../../core/models/models';
@@ -11,6 +11,8 @@ import { CreerAccesComponent } from '../../shared/acces/creer-acces.component';
 import { ToastService } from '../../core/services/toast.service';
 import { EleveFinancesComponent } from './eleve-finances.component';
 import { ScolariteService } from './scolarite.service';
+import { ConfirmerSuppressionComponent } from '../../shared/crud/confirmer-suppression.component';
+import { ouvrirDansUnOnglet } from '../../shared/fichiers';
 
 /** Les trois mouvements possibles, ou aucun formulaire ouvert. */
 type Mouvement = 'classe' | 'radiation' | 'transfert' | null;
@@ -31,7 +33,8 @@ type Onglet = 'scolarite' | 'finances';
 @Component({
   selector: 'app-eleve-dossier',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule, RouterLink, EleveFinancesComponent, CreerAccesComponent],
+  imports: [CommonModule, ReactiveFormsModule, RouterLink, EleveFinancesComponent, CreerAccesComponent,
+            ConfirmerSuppressionComponent],
   templateUrl: './eleve-dossier.component.html',
 })
 export class EleveDossierComponent implements OnInit, OnDestroy {
@@ -64,6 +67,40 @@ export class EleveDossierComponent implements OnInit, OnDestroy {
   /** Seul un administrateur ajoute, change ou retire la photo. */
   // Ce que le profil peut faire depuis le dossier (matrice des autorisations).
   peutModifierEleve = computed(() => this.auth.peutEcrire('eleves'));
+
+  /** Fenêtre de suppression, avec ce qui part avec l'élève (notes, paiements…). */
+  suppressionOuverte = signal(false);
+  suppressionEnCours = signal(false);
+  private routeur = inject(Router);
+
+  /** Ouvre un bulletin de l'élève dans un onglet, prêt à lire ou imprimer. */
+  voirBulletin(idBulletin: number): void {
+    const afficher = ouvrirDansUnOnglet();
+    this.http.get(`${environment.apiUrl}/bulletins/${idBulletin}/pdf/`, { responseType: 'blob' }).subscribe({
+      next: (blob) => afficher(blob),
+      error: () => {
+        afficher(null);
+        this.toast.erreur('Bulletin indisponible', 'Le bulletin n’a pas pu être ouvert.');
+      },
+    });
+  }
+
+  supprimerEleve(): void {
+    this.suppressionEnCours.set(true);
+    this.http.delete(`${environment.apiUrl}/eleves/${this.idEleve}/`).subscribe({
+      next: () => {
+        const nom = `${this.dossier()?.eleve.prenom ?? ''} ${this.dossier()?.eleve.nom ?? ''}`.trim();
+        this.toast.succes('Élève placé dans la corbeille',
+                          `${nom} et tout ce qui en dépend restent récupérables depuis la corbeille.`);
+        this.routeur.navigate(['/eleves']);
+      },
+      error: (e) => {
+        this.suppressionEnCours.set(false);
+        this.suppressionOuverte.set(false);
+        this.toast.erreur('Suppression refusée', e?.error?.detail ?? 'L’élève n’a pas pu être supprimé.');
+      },
+    });
+  }
   peutInscrire = computed(() => this.auth.peutEcrire('inscriptions'));
   /**
    * La direction autorise l'entrée en classe même sans droits d'inscription

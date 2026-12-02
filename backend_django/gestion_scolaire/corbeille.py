@@ -22,7 +22,7 @@ from collections import Counter, defaultdict
 from django.apps import apps
 from django.core import serializers
 from django.db import IntegrityError, connections, router, transaction
-from django.db.models import QuerySet
+from django.db.models import ProtectedError, QuerySet, RestrictedError
 from django.db.models.deletion import Collector
 
 from . import finances, models, scolarite
@@ -58,6 +58,83 @@ def message_blocage(exc):
             f"supprimés avec lui y sont rattachés ({detail}).")
 
 
+# Libellés lisibles (singulier, pluriel) des éléments emportés par une
+# suppression : les modèles n'ont pas de `verbose_name` en français.
+LIBELLES = {
+    "anneescolaire": ("année scolaire", "années scolaires"),
+    "eleve": ("élève", "élèves"),
+    "parenttuteur": ("parent", "parents"),
+    "eleveparent": ("lien parent-élève", "liens parent-élève"),
+    "dossieradministratif": ("dossier administratif", "dossiers administratifs"),
+    "fichesanitaire": ("fiche sanitaire", "fiches sanitaires"),
+    "niveau": ("niveau", "niveaux"),
+    "enseignant": ("membre du personnel", "membres du personnel"),
+    "classe": ("classe", "classes"),
+    "inscription": ("inscription", "inscriptions"),
+    "historiquescolaire": ("ligne d'historique scolaire", "lignes d'historique scolaire"),
+    "matiere": ("matière", "matières"),
+    "coefficientmatiere": ("coefficient", "coefficients"),
+    "affectationenseignant": ("affectation", "affectations"),
+    "periodescolaire": ("période", "périodes"),
+    "evaluation": ("évaluation", "évaluations"),
+    "note": ("note", "notes"),
+    "bulletin": ("bulletin", "bulletins"),
+    "conseilclasse": ("conseil de classe", "conseils de classe"),
+    "decisionconseil": ("décision de conseil", "décisions de conseil"),
+    "absence": ("absence ou retard", "absences et retards"),
+    "salle": ("salle", "salles"),
+    "emploidutemps": ("cours de l'emploi du temps", "cours de l'emploi du temps"),
+    "typefrais": ("type de frais", "types de frais"),
+    "tarifniveau": ("tarif", "tarifs"),
+    "fraiseleve": ("frais (échéance)", "frais (échéances)"),
+    "paiement": ("paiement", "paiements"),
+    "recu": ("reçu", "reçus"),
+    "relance": ("relance", "relances"),
+    "typedepense": ("type de dépense", "types de dépense"),
+    "depense": ("dépense", "dépenses"),
+    "budget": ("budget", "budgets"),
+    "journalcaisse": ("mouvement de caisse", "mouvements de caisse"),
+    "cloturecaisse": ("clôture de caisse", "clôtures de caisse"),
+    "communication": ("communication", "communications"),
+    "communicationdestinataire": ("destinataire", "destinataires"),
+    "document": ("document", "documents"),
+}
+
+
+def libelle_modele(modele, nombre):
+    singulier, pluriel = LIBELLES.get(modele._meta.model_name, (None, None))
+    if singulier is None:
+        return _nommer(modele, nombre)
+    return singulier if nombre == 1 else pluriel
+
+
+def apercu_suppression(instance):
+    """
+    Ce que supprimer `instance` emporterait, sans rien supprimer :
+    `{"elements": [{"libelle": "notes", "nombre": 12}, ...], "bloque": None}`.
+
+    Sert à la fenêtre de confirmation (« cet élève a 12 notes et 3
+    paiements, ils seront supprimés avec lui »). `bloque` porte le message
+    quand la suppression serait refusée par un élément protégé.
+    """
+    using = router.db_for_write(type(instance), instance=instance)
+    collecteur = Collector(using=using, origin=instance, force_collection=True)
+    try:
+        collecteur.collect([instance])
+    except (ProtectedError, RestrictedError) as exc:
+        return {"elements": [], "bloque": message_blocage(exc)}
+    compte = Counter()
+    for modele, objets in collecteur.data.items():
+        if modele._meta.auto_created:
+            continue
+        nombre = len(objets) - (1 if modele is type(instance) else 0)
+        if nombre:
+            compte[modele] += nombre
+    elements = [{"libelle": libelle_modele(m, n), "nombre": n}
+                for m, n in sorted(compte.items(), key=lambda x: -x[1])]
+    return {"elements": elements, "bloque": None}
+
+
 def instantane(instance):
     """
     Prépare l'entrée de corbeille d'un objet, à enregistrer une fois
@@ -91,7 +168,7 @@ def instantane(instance):
                           .order_by("pk"))
         emportes = len(pks) - (1 if modele is type(instance) else 0)
         if emportes:
-            resume[_nommer(modele, emportes)] += emportes
+            resume[libelle_modele(modele, emportes)] += emportes
 
     # Les références mises à NULL par la suppression (un mouvement de caisse
     # qui pointait vers un paiement, l'auteur d'une communication…) : on note

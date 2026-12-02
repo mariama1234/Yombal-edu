@@ -104,7 +104,17 @@
                   [formControlName]="field.key"
                   [attr.min]="field.min ?? null"
                   [attr.max]="dateMax(field)"
+                  [attr.list]="field.suggestions ? 'propositions-' + field.key : null"
+                  [attr.autocomplete]="field.suggestions ? 'off' : null"
                   [placeholder]="field.placeholder ?? ''">
+                @if (field.suggestions) {
+                  <!-- Liste déroulante qui accepte aussi une valeur nouvelle. -->
+                  <datalist [id]="'propositions-' + field.key">
+                    @for (valeur of suggestionsParChamp()[field.key] ?? []; track valeur) {
+                      <option [value]="valeur"></option>
+                    }
+                  </datalist>
+                }
               }
             }
 

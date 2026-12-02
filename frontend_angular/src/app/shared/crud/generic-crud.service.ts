@@ -22,6 +22,11 @@ export class GenericCrudService<T extends { id: number }> {
     return this.http.get<Paginated<T>>(url);
   }
 
+  /** Liste de valeurs proposées à la saisie, ex. GET /enseignants/specialites/. */
+  valeurs(chemin: string): Observable<{ valeurs: string[] }> {
+    return this.http.get<{ valeurs: string[] }>(`${environment.apiUrl}/${chemin}/`);
+  }
+
   get(endpoint: string, id: number): Observable<T> {
     return this.http.get<T>(`${environment.apiUrl}/${endpoint}/${id}/`);
   }

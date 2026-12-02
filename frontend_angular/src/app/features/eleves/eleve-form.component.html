@@ -86,11 +86,9 @@
 
         <div class="form-grid">
           <div class="field">
-            <label for="date_naissance">Date de naissance</label>
+            <label for="date_naissance">Date de naissance <span class="hint">(facultative)</span></label>
             <input class="input" id="date_naissance" type="date" formControlName="date_naissance">
-            @if (form.controls.date_naissance.touched && form.controls.date_naissance.invalid) {
-              <span class="hint hint-error">Obligatoire pour contrôler l'âge du niveau choisi.</span>
-            } @else if (ageAdmis()) {
+            @if (ageAdmis()) {
               <span class="hint">{{ niveauChoisi()?.libelle }} : {{ ageAdmis() }}.</span>
             }
           </div>

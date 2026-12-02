@@ -705,6 +705,36 @@ class ConseilClasse(models.Model):
         ordering = ["-date_conseil"]
 
 
+class DecisionConseil(models.Model):
+    """
+    Ce que le conseil de classe retient pour un élève : son appréciation et
+    la décision de fin de période ou d'année (passage, redoublement…).
+
+    La moyenne et le rang ne sont pas recopiés ici : ils viennent du bulletin
+    de la période, qui reste la référence.
+    """
+
+    class Decision(models.TextChoices):
+        PASSE = "passe", "Passe en classe supérieure"
+        REDOUBLE = "redouble", "Redouble"
+        PASSE_SOUS_RESERVE = "passe_sous_reserve", "Passe sous réserve"
+        EXCLU = "exclu", "Exclu"
+        ORIENTE = "oriente", "Orienté"
+
+    id_conseil = models.ForeignKey(ConseilClasse, on_delete=models.CASCADE,
+                                   related_name="decisions_eleves", db_column="id_conseil")
+    id_eleve = models.ForeignKey(Eleve, on_delete=models.CASCADE,
+                                 related_name="decisions_conseil", db_column="id_eleve")
+    appreciation = models.CharField(max_length=255, blank=True, null=True)
+    decision = models.CharField(max_length=20, choices=Decision.choices, blank=True, null=True)
+
+    class Meta:
+        db_table = "decision_conseil"
+        constraints = [
+            models.UniqueConstraint(fields=["id_conseil", "id_eleve"], name="uq_decision_conseil_eleve")
+        ]
+
+
 class Absence(models.Model):
     class Statut(models.TextChoices):
         ABSENT = "absent", "Absent"

@@ -1,2 +1,17 @@
 <router-outlet></router-outlet>
 <app-toasts></app-toasts>
+
+@if (inactivite.avertissement(); as secondes) {
+  <div class="fenetre-voile" role="presentation">
+    <div class="fenetre" role="alertdialog" aria-modal="true" aria-labelledby="titre-inactivite">
+      <div id="titre-inactivite" class="fenetre-titre">Toujours là ?</div>
+      <p>
+        Sans activité depuis presque 30 minutes, vous serez déconnecté dans
+        <strong>{{ secondes }} s</strong> pour protéger les données de l'école.
+      </p>
+      <div class="fenetre-actions">
+        <button type="button" class="btn-primary" (click)="inactivite.resterConnecte()">Rester connecté</button>
+      </div>
+    </div>
+  </div>
+}

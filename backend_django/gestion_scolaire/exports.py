@@ -278,6 +278,11 @@ class DocumentPDF:
     def espace(self, hauteur=10):
         self.y -= hauteur
 
+    def saut_de_page(self):
+        """Commence une page neuve (un bulletin par élève dans un même fichier)."""
+        self._colonnes = None
+        self._nouvelle_page()
+
     # -- blocs -------------------------------------------------------------
     def section(self, texte):
         """Intertitre, marqué d'un trait orange : l'œil retrouve les blocs."""

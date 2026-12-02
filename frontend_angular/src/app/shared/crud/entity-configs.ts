@@ -127,15 +127,21 @@ export const ENTITY_CONFIGS: Record<string, EntityConfig> = {
     ],
     filtreParAnnee: true,
     endpoint: 'conseils-classe',
+    liens: [
+      { label: 'Tableau des décisions', chemin: '/conseils-classe/tableau', parametre: 'conseil', module: 'bulletins' },
+    ],
     titre: 'Conseils de classe',
     titreSingulier: 'un conseil de classe',
     eyebrow: 'Pédagogie',
     description:
-      'Date et décisions du conseil, par classe et par période. La décision saisie ici '
-      + 'est reprise en bas des bulletins de la période.',
+      'Date et compte rendu du conseil, par classe et par période. « Tableau des décisions » '
+      + 'donne, pour chaque élève, sa moyenne, l’appréciation et la décision du conseil, '
+      + 'reprises en bas de son bulletin ; la liste des admis s’exporte en Excel.',
     columns: [
       { key: 'date_conseil', label: 'Date', type: 'date' },
-      { key: 'decisions', label: 'Décisions' },
+      { key: 'classe_nom', label: 'Classe' },
+      { key: 'periode_libelle', label: 'Période' },
+      { key: 'decisions', label: 'Compte rendu' },
     ],
     fields: [
       { key: 'id_classe', label: 'Classe', type: 'select', required: true, optionsEndpoint: 'classes', optionsLabelKey: 'nom' },
@@ -242,13 +248,16 @@ export const ENTITY_CONFIGS: Record<string, EntityConfig> = {
           { value: 'autre', label: 'Autre' },
         ],
       },
-      { key: 'specialite', label: 'Spécialité', type: 'text', placeholder: 'Mathématiques, anglais…' },
+      {
+        key: 'specialite', label: 'Spécialité', type: 'text', placeholder: 'Choisir ou taper…',
+        suggestions: 'enseignants/specialites',
+        aide: 'Choisissez dans la liste (matières, surveillance…) ou tapez une nouvelle spécialité : elle sera proposée ensuite.',
+      },
       { key: 'telephone', label: 'Téléphone', type: 'tel' },
       { key: 'email', label: 'E-mail', type: 'email', aide: 'Sert d’identifiant si on lui crée un accès.' },
-      { key: 'date_embauche', label: "Date d'embauche", type: 'date', pasDansLeFutur: true },
       {
-        key: 'annee_recrutement', label: 'Année de recrutement', type: 'number', min: 1950, placeholder: '2019',
-        aide: 'Vide : déduite de la date d’embauche.',
+        key: 'date_embauche', label: "Date d'embauche", type: 'date', pasDansLeFutur: true,
+        aide: 'L’année de recrutement en est déduite.',
       },
       {
         key: 'type_contrat', label: 'Type de contrat', type: 'select',
@@ -337,9 +346,16 @@ export const ENTITY_CONFIGS: Record<string, EntityConfig> = {
     description:
       'Devoirs, compositions et examens. Une fois l’évaluation créée, les notes se '
       + 'saisissent en grille depuis « Saisie des notes ».',
+    filtres: [
+      { param: 'id_classe', tous: 'Toutes les classes', optionsEndpoint: 'classes', optionsLabelKey: 'nom' },
+      { param: 'id_matiere', tous: 'Toutes les matières', optionsEndpoint: 'matieres', optionsLabelKey: 'nom' },
+    ],
     columns: [
       { key: 'date_evaluation', label: 'Date', type: 'date' },
+      { key: 'classe_nom', label: 'Classe' },
+      { key: 'matiere_nom', label: 'Matière' },
       { key: 'type', label: 'Type', type: 'badge' },
+      { key: 'periode_libelle', label: 'Période' },
       { key: 'bareme', label: 'Barème', type: 'number' },
       { key: 'coefficient', label: 'Coefficient', type: 'number' },
     ],
@@ -367,14 +383,34 @@ export const ENTITY_CONFIGS: Record<string, EntityConfig> = {
       { label: 'Bulletins', chemin: '/pedagogie/bulletins', module: 'bulletins' },
     ],
     endpoint: 'notes',
+    filtreParAnnee: true,
     titre: 'Notes',
     titreSingulier: 'une note',
     eyebrow: 'Pédagogie',
     description:
       'Vue tableau des notes déjà saisies. Pour saisir une classe entière, passe par '
       + '« Saisie des notes » : la grille envoie tout en une fois.',
+    filtres: [
+      // Trier par classe, par évaluation, ou par classe puis évaluation.
+      {
+        param: 'ordering', tous: 'Tri : dernières saisies d’abord',
+        options: [
+          { value: 'id_evaluation__id_classe__nom,id_eleve__nom,id_eleve__prenom', label: 'Tri par classe' },
+          { value: '-id_evaluation__date_evaluation,id_evaluation__id_matiere__nom,id_eleve__nom,id_eleve__prenom',
+            label: 'Tri par évaluation' },
+          { value: 'id_evaluation__id_classe__nom,-id_evaluation__date_evaluation,id_evaluation__id_matiere__nom,id_eleve__nom,id_eleve__prenom',
+            label: 'Tri par classe puis évaluation' },
+        ],
+      },
+      { param: 'id_evaluation__id_classe', tous: 'Toutes les classes', optionsEndpoint: 'classes', optionsLabelKey: 'nom' },
+      { param: 'id_evaluation', tous: 'Toutes les évaluations', optionsEndpoint: 'evaluations', optionsLabelKey: 'libelle' },
+    ],
     columns: [
+      { key: 'eleve_nom', label: 'Élève' },
+      { key: 'classe_nom', label: 'Classe' },
+      { key: 'evaluation_libelle', label: 'Évaluation' },
       { key: 'valeur', label: 'Note', type: 'number' },
+      { key: 'bareme', label: 'Sur', type: 'number' },
       { key: 'appreciation', label: 'Appréciation' },
       { key: 'date_saisie', label: 'Saisie le', type: 'date' },
     ],
@@ -383,7 +419,7 @@ export const ENTITY_CONFIGS: Record<string, EntityConfig> = {
         key: 'id_eleve', label: 'Élève', type: 'select', required: true,
         optionsEndpoint: 'eleves', optionsLabelKey: 'nom_complet', optionsSecondaireKey: 'matricule',
       },
-      { key: 'id_evaluation', label: 'Évaluation', type: 'select', required: true, optionsEndpoint: 'evaluations', optionsLabelKey: 'type' },
+      { key: 'id_evaluation', label: 'Évaluation', type: 'select', required: true, optionsEndpoint: 'evaluations', optionsLabelKey: 'libelle' },
       // Le barème appartient à l'évaluation : la note se saisit telle qu'elle
       // est portée sur la copie, la conversion sur 20 est faite au calcul.
       { key: 'valeur', label: 'Note (dans le barème de l’évaluation)', type: 'number', required: true, min: 0 },
